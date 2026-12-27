@@ -3,6 +3,7 @@
 
 local Analysis = require("bl_analysis")
 local ButtonDialog = require("ui/widget/buttondialog")
+local InfoMessage = require("ui/widget/infomessage")
 local Screen = require("device").screen
 local Pages = require("bl_page")
 local Text = require("bl_text")
@@ -492,6 +493,20 @@ end
 
 -- What the first page's bar says, in words. The bars on the light and Wi-Fi pages
 -- are plain averages, so they can differ from it.
+-- What to do about it, from what light and Wi-Fi were found to add; nil if nothing.
+local function advice(extra)
+    local light, wifi = extra and extra.light or {}, extra and extra.wifi or {}
+    local off_helps = light.above == 0
+    if light.matters and wifi.matters then
+        return off_helps and _("Turn the light off where you can, and Wi-Fi when you don't need it.")
+            or _("Dim the light where you can, and turn Wi-Fi off when you don't need it.")
+    elseif light.matters then
+        return off_helps and _("Turn the light off where you can.") or _("Dim the light where you can.")
+    elseif wifi.matters then
+        return _("Turn Wi-Fi off when you don't need it.")
+    end
+end
+
 local function matchedText(by, extra)
     local e = extra and extra[by == "wifi" and "wifi" or "light"]
     if not (e and e.enough) then return end
@@ -507,7 +522,10 @@ end
 -- by: "brightness" or "wifi"; held: { key = value } when one of the other's bars was tapped
 function Dashboard:costPage(by, held)
     local other = by == "wifi" and "brightness" or "wifi"
-    if not held then self.prefs.cause = by end
+    if not held then
+        self.prefs.cause = by
+        self.extra = self.extra or Analysis.extra(self.store, self.since(60)) -- once a visit
+    end
     local function build()
         local filters = self.prefs.all_use and { mode = "awake" } or Analysis.reading()
         for key, value in pairs(held or {}) do filters[key] = value end
@@ -569,7 +587,10 @@ function Dashboard:costPage(by, held)
             chart[2] = Block.columns(items, 230)
             if not wide then add(blocks, chart[2]) end
             add(blocks, Block.text(hint, { face = "small" }))
-            if text then add(blocks, Block.band(_("Like for like")), Block.text(text)) end
+            if text then
+                local tip = advice(self.extra)
+                add(blocks, Block.band(_("Like for like")), Block.text(tip and text .. " " .. tip or text))
+            end
         end
         return { title = held and (by == "wifi" and _("With and without Wi-Fi") or _("By light"))
                      or _("What uses battery"), blocks = blocks, side = wide and chart or nil }
@@ -579,151 +600,121 @@ end
 
 ------------------------------------------------------------ first page
 
--- One piece of advice; the bars above it have the numbers.
-local function advice(extra, young)
-    local light, wifi = extra.light, extra.wifi
-    if young and not light.enough and not wifi.enough then
-        return _("Too early to tell. Keep reading as usual; tips come after about a week.")
-    end
-    local text = {}
-    local off_helps = light.above == 0
-    if light.matters and wifi.matters then
-        text[1] = off_helps and _("Turn the light off where you can, and Wi-Fi when you don't need it.")
-            or _("Dim the light where you can, and turn Wi-Fi off when you don't need it.")
-    elseif light.matters then
-        text[1] = off_helps and _("Turn the light off where you can.") or _("Dim the light where you can.")
-    elseif wifi.matters then
-        text[1] = _("Turn Wi-Fi off when you don't need it.")
-    elseif light.enough and wifi.enough then
-        text[1] = _("Neither the light nor Wi-Fi makes a clear difference for you.")
-    end
-    if not light.enough then
-        text[#text + 1] = _("Light: not enough reading both dimmer and brighter to compare.")
-    end
-    if not wifi.enough then
-        text[#text + 1] = _("Wi-Fi: not enough reading both with and without it to compare.")
-    end
-    return table.concat(text, " ")
-end
+-- This page looks the same every time: every part is always there, in its place
+-- and at its size, and a figure that isn't known is a dash with the reason below.
+-- Only the line under the battery has something else to say from time to time.
+-- What is below a figure must fit on one line, or the rest would move.
 
-local function extraCell(caption, short, e, tap)
-    if e.matters then
-        return { caption = caption, tap = tap, before = e.extra < 0.95 and "+ <" or "+",
-                 figure = string.format("%.0f", math.max(1, e.extra)), unit = _("% an hour"),
-                 short = { caption = short, unit = "%/h" } }
+-- What an hour of something uses, once there are ten minutes of it.
+local function rateCell(caption, g, tap)
+    if not g or g.secs < 600 then
+        return { caption = caption, tap = tap, figure = "–", detail = _("not measured yet") }
     end
-    return { caption = caption, tap = tap, figure = "–", short = { caption = short },
-             detail = e.enough and _("no clear difference") or _("not enough data yet") }
+    local low = g.rate < 0.05
+    return { caption = caption, tap = tap, before = low and "<" or not g.solid and "≈" or nil,
+             figure = low and "0.1" or string.format(g.rate < 9.95 and "%.1f" or "%.0f", g.rate),
+             unit = _("% an hour"), short = { unit = "%/h" },
+             detail = T(g.solid and _("over %1") or _("rough, over %1"), Text.duration(g.secs)) }
 end
 
 -- Everything the first page says, worked out once per visit.
 function Dashboard:answers()
     local store, now = self.store, self.now()
     local a = { level = now.batt, charging = now.charging == 1, first = Analysis.firstTime(store) }
-    a.reading = Analysis.total(store, { filters = Analysis.reading(), since = self.since(14) })
-    if not (a.reading and a.reading.solid) then
-        a.reading = Analysis.total(store, { filters = Analysis.reading(), since = self.since(60) })
+    -- the last 14 days if they say enough, else 60
+    local function rate(filters)
+        local recent = Analysis.total(store, { filters = filters, since = self.since(14) })
+        if recent and recent.solid then return recent end
+        return Analysis.total(store, { filters = filters, since = self.since(60) })
     end
-    a.reading = a.reading and a.reading.solid and a.reading.rate > 0 and a.reading or nil
+    a.reading, a.asleep = rate(Analysis.reading()), rate{ mode = "sleep" }
     local usual = Analysis.total(store, { since = self.since(30) })
     a.usual = usual and usual.secs >= 2 * DAY and usual.drop >= 5 and usual.solid and usual or nil
     for __, s in ipairs(Analysis.sleeps(store, self.since(60))) do
         if s.long then a.sleep = s end
         if s.unusual and s.end_ts >= self.since(7) then a.bad_sleep = s end
     end
-    if a.first then a.extra = Analysis.extra(store, self.since(60)) end
+    if a.bad_sleep then a.cause = select(2, Analysis.sleepProcesses(store, a.bad_sleep)) end
     a.now = os.time()
     a.day = Analysis.timeline(store, a.now - DAY, a.now)
     a.day_used = Analysis.used(Analysis.totals(store, a.now - DAY, a.now))
-    self.extra = a.extra
     return a
 end
 
--- With side, the chart is returned apart, to go beside the rest.
-function Dashboard:homeBlocks(a, status, compact, side)
-    local blocks = {}
+-- The one line that changes: the most important thing to know now.
+function Dashboard:newsRow(a, status, known)
     local function restart()
         self.setRecording(true)
         self:goTo("overview")
     end
-    if not status.enabled then
-        add(blocks, Block.banner(_("Recording is off. Tap to turn it on."), restart))
-    elseif status.error then
-        add(blocks, Block.banner(status.stopped
-            and T(_("Recording has stopped after an error. Tap to start again.\n%1"), Text.error(status.error))
-            or T(_("The last records could not be saved yet. They are kept and tried again.\n%1"), Text.error(status.error)),
-            status.stopped and restart or nil))
-    end
-    local size = compact == 2 and "compact" or compact == 1 and "figure" or "huge"
-    local left = { caption = _("Reading left"), figure = "–", detail = _("The first answer comes tomorrow.") }
-    if a.reading and a.level then
-        local hours = a.level / a.reading.rate
-        left.before, left.figure = hours < 1 and "<" or "≈", Text.roughly(hours)
-        left.unit, left.detail = hours < 1.5 and _("hour") or _("hours"), nil
-    end
-    if a.usual and a.level then
-        local days = a.level / a.usual.rate / 24
-        left.detail = days < 1.5 and _("About a day at your usual use")
-            or T(_("About %1 days at your usual use"), Text.roughly(days))
-    end
-    add(blocks, Block.cells({
-        { caption = _("Battery"), note = a.charging and _("Charging") or nil, figure = tostring(a.level or "?"), unit = "%",
-          level = a.level },
-        left,
-    }, { size = size }))
-    local young = not a.first or os.time() - a.first < 7 * DAY
-    if young and (status.enabled or a.first) then
-        local since = a.first and T(a.reading and a.first > self.since(2) and _("A first estimate: recording began %1 %2.")
-            or _("Recording since %1 %2."), Text.day(a.first):lower(), Text.time(a.first))
-            or _("Recording starts now.")
-        if not a.reading then
-            since = since .. " " .. _("Read as usual: the first answers come tomorrow, tips after about a week.")
+    local function row(text, sub, tap, mark) return Block.row{ text = text, sub = sub, tap = tap, mark = mark } end
+    if not status.enabled then return row(_("Recording is off"), _("Tap to turn it on"), restart, true) end
+    if status.error then
+        local function explain()
+            UIManager:show(InfoMessage:new{ text = T(status.stopped and _("Recording has stopped after an error:\n%1")
+                or _("The last records could not be saved yet. They are kept and tried again.\n%1"), Text.error(status.error)) })
         end
-        add(blocks, Block.text(since, { face = "small", rule = true }))
-    end
-    local chart = {}
-    if a.first and a.now - a.first > HOUR and #a.day > 0 and compact < 2 then
-        chart = { Block.band(_("Last 24 hours"), a.day_used and T(_("used %1"), Text.percent(a.day_used)),
-                             function() self:levelPage() end),
-                  Block.level{ timeline = a.day, from = a.now - DAY, to = a.now, min = 150, now = true, strip = true,
-                               tap = function()
-                                   self.prefs.level_days = 1
-                                   self:levelPage()
-                               end } }
-        if not side then add(blocks, chart[1], chart[2]) end
-    end
-    if a.reading and a.extra then
-        local light, wifi = a.extra.light, a.extra.wifi
-        add(blocks, Block.band(_("While reading")), Block.cells({
-            { caption = _("Uses"), before = a.reading.rate < 0.95 and "<" or "≈",
-              figure = string.format("%.0f", math.max(1, a.reading.rate)), unit = _("% an hour"),
-              short = { unit = "%/h" } },
-            extraCell(light.above == 0 and _("Light on") or T(_("Light over %1"), light.above .. "%"), _("Light"), light,
-                function() self:costPage("brightness") end),
-            extraCell(_("Wi-Fi on"), _("Wi-Fi"), wifi, function() self:costPage("wifi") end),
-        }, { size = compact == 0 and "figure" or "compact" }),
-            Block.text(advice(a.extra, young), { rule = true }))
+        if status.stopped then
+            return row(_("Recording has stopped"), T(_("Tap to start again · %1"), Text.error(status.error)), restart, true)
+        end
+        return row(_("Can't save records right now"), _("They are kept and tried again"), explain, true)
     end
     local bad, last = a.bad_sleep, a.sleep
-    if last then
-        local verdict = sleepVerdict(last)
-        add(blocks, Block.row{ text = _("Last time asleep"), mark = last.unusual,
-            figure = Text.lost(last.drop), unit = _("% lost"),
-            sub = Text.span(last.start_ts, last.end_ts) .. (verdict and " · " .. verdict or ""),
-            tap = function() self:sleepPage(last) end })
+    if bad then
+        return row(T(_("Lost %1 while asleep"), Text.lost(bad.drop) .. "%"),
+            Text.day(bad.start_ts) .. " · " .. (a.cause == "wifi" and _("Wi-Fi was busy, the likely cause") or _("cause unknown")),
+            function() self:sleepPage(bad) end, true)
     end
-    if bad and bad ~= last then
-        add(blocks, Block.row{ text = _("Lost a lot while asleep"), mark = true,
-            figure = Text.lost(bad.drop), unit = _("% lost"),
-            sub = Text.span(bad.start_ts, bad.end_ts), tap = function() self:sleepPage(bad) end })
+    if not known then
+        if a.first and a.first < self.since(7) then
+            return row(_("Not enough reading lately"), _("The figures come back after an hour or two"))
+        end
+        return row(_("Getting started"), a.first and T(_("Recording since %1 %2. Read as usual."), Text.day(a.first):lower(), Text.time(a.first))
+            or _("Recording starts now. Read as usual."))
     end
-    return blocks, side and #chart > 0 and chart or nil
+    return row(_("Nothing unusual"), last and T(_("Last time asleep: %1 lost in %2"), Text.lost(last.drop) .. "%", Text.duration(last.secs))
+        or _("No long sleep recorded yet"), last and function() self:sleepPage(last) end)
 end
 
 function Dashboard:overviewPage()
     local a = self:answers()
     return self:tab("overview", function(_page, compact)
-        local blocks, side = self:homeBlocks(a, self.status(), compact, isWide())
+        local size = compact == 2 and "compact" or compact == 1 and "figure" or "huge"
+        local reading = a.reading and a.reading.solid and a.reading.rate > 0 and a.reading or nil
+        local left = { caption = _("Reading left"), figure = "–", detail = _("needs more reading") }
+        if reading and a.level then
+            local hours = a.level / reading.rate
+            left.before, left.figure = hours < 1 and "<" or "≈", Text.roughly(hours)
+            left.unit, left.detail = hours < 1.5 and _("hour") or _("hours"), _("days not known yet")
+            if a.usual then
+                local days = a.level / a.usual.rate / 24
+                left.detail = days < 1.5 and _("or about a day")
+                    or T(_("or about %1 days"), Text.roughly(days))
+            end
+        end
+        local blocks = {
+            Block.cells({
+                { caption = _("Battery"), note = a.charging and _("Charging") or nil, figure = tostring(a.level or "?"),
+                  unit = "%", level = a.level },
+                left,
+            }, { size = size }),
+            self:newsRow(a, self.status(), reading),
+            Block.band(_("Used per hour")),
+            Block.cells({
+                rateCell(_("Reading"), a.reading, function() self:goTo("causes") end),
+                rateCell(_("Asleep"), a.asleep, function() self:goTo("sleeps") end),
+            }, { size = size }),
+        }
+        local function level()
+            self.prefs.level_days = 1
+            self:levelPage()
+        end
+        local chart = {
+            Block.band(_("Last 24 hours"), T(_("used %1"), a.day_used and Text.percent(a.day_used) or "–"), level),
+            Block.level{ timeline = a.day, from = a.now - DAY, to = a.now, min = compact == 2 and 110 or 150, now = true, strip = true, tap = level },
+        }
+        local side = isWide() and chart or nil
+        if not side then add(blocks, chart[1], chart[2]) end
         return { title = _("Battery log"), blocks = blocks, side = side, fit = true }
     end)
 end

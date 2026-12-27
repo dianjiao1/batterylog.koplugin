@@ -70,19 +70,6 @@ function Block.band(text, right, tap)
     }
 end
 
---- A solid black notice across the page.
-function Block.banner(text, tap)
-    local inner = Block.text(text)
-    return {
-        tap = tap, free = inner.free,
-        height = function(w) return math.max(mm(10), inner.height(w)) end,
-        paint = function(bb, x, y, w, h)
-            inner.paint(bb, x, y, w, h)
-            Draw.invert(bb, x, y, w, h)
-        end,
-    }
-end
-
 -- Calls fn(cell, left, width, i) for equal cells side by side; they meet exactly.
 local function each(cells, w, fn)
     for i, c in ipairs(cells) do

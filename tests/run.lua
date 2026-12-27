@@ -610,7 +610,7 @@ test("pages: a sleep that lost next to nothing says <1 wherever it is shown", fu
         at(8 * HOUR, "resume", { mode = "awake", charge_now = row.charge_now - 3000 })
     end
     open(store)
-    has(Env.paint(), "\n<1\n")
+    has(Env.paint(), "<1% lost in 8 h")
     Dashboard:goTo("sleeps")
     local _all, page = Env.paint()
     local first = {}
@@ -627,11 +627,65 @@ end)
 test("pages: a bad night is on the first page, with its cause behind it", function()
     local store = badNight()
     open(store)
-    has(Env.paint(), "Last time asleep")
-    has(Env.paint(), "more than usual")
+    has(Env.paint(), "while asleep")
+    has(Env.paint(), "Wi-Fi was busy")
     local sleeps = Analysis.sleeps(store, 0)
     Dashboard:sleepPage(sleeps[#sleeps])
     has(Env.paint(), "Likely cause")
+    Env.closeAll()
+end)
+
+test("pages: the first page has every part in the same place, whatever there is to say", function()
+    local function layout()
+        local text, page = Env.paint()
+        local at = {}
+        for _, p in ipairs(page.pages[1]) do at[#at + 1] = table.concat({ p.x, p.y, p.w, p.h }, ",") end
+        for _, caption in ipairs({ "Battery", "Reading left", "Used per hour", "Reading", "Asleep", "Last 24 hours" }) do
+            for _, d in ipairs(Env.drawn) do
+                if d.text == caption then at[#at + 1] = caption .. " " .. d.x .. "," .. d.y break end
+            end
+            has(text, caption)
+        end
+        same(#page.pages, 1)
+        return table.concat(at, "\n"), text
+    end
+    local nothing = history(NOW)
+    local hour, at = history(NOW - 900)
+    at(0, "start")
+    at(900, "tick", { batt = 89 })
+    for _, size in ipairs({ { 1072, 1448 }, { 1448, 1072 }, { 758, 1024 } }) do
+        Env.w, Env.h = size[1], size[2]
+        open(nothing)
+        local expected, text = layout()
+        has(text, "Getting started")
+        open(hour)
+        same(layout(), expected)
+        open(manyDays(30))
+        local now, normal = layout()
+        same(now, expected)
+        has(normal, "Nothing unusual")
+        local state = open(badNight())
+        same(layout(), expected)
+        state.enabled = false
+        Dashboard:goTo("overview")
+        same(layout(), expected)
+        local status = Dashboard.status
+        for _, stopped in ipairs({ true, false }) do
+            Dashboard.status = function() return { enabled = true, error = ("a long story "):rep(20), stopped = stopped } end
+            Dashboard:goTo("overview")
+            same(layout(), expected)
+        end
+        Dashboard.status = status
+    end
+    Env.w, Env.h = 1072, 1448
+    Env.closeAll()
+end)
+
+test("pages: what to do about light and Wi-Fi is on Causes", function()
+    open(manyDays(30))
+    Dashboard:goTo("causes")
+    has(Env.paint(), "Like for like")
+    has(Env.paint(), "Dim the light where you can")
     Env.closeAll()
 end)
 
@@ -641,7 +695,7 @@ test("pages: recording can be switched on again from the first page", function()
     Dashboard:goTo("overview")
     local text, page = Env.paint()
     has(text, "Recording is off")
-    page.def.blocks[1].tap(page)
+    page.def.blocks[2].tap(page)
     same(state.enabled, true)
     assert(not Env.paint():find("Recording is off", 1, true), "the notice is still there")
     Env.closeAll()

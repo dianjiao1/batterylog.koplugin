@@ -6,7 +6,7 @@ asleep) and turns that into plain answers: how long the battery will last, what 
 whether last night was normal.
 
 <p>
-<img src="screenshots/home.png" width="260" alt="Overview: 57%, about 17 hours of reading left, the last 24 hours, what light and Wi-Fi add, and a warning about one night">
+<img src="screenshots/home.png" width="260" alt="Overview: 57%, about 17 hours of reading left, a warning about one night, battery used per hour reading and asleep, and the last 24 hours">
 <img src="screenshots/bad-night.png" width="260" alt="One night in detail: lost 16% in 8.8 hours, Wi-Fi was the likely cause">
 <img src="screenshots/days-color.png" width="260" alt="Battery used each day, on a color screen">
 </p>
@@ -32,7 +32,7 @@ whether last night was normal.
 
 Then read as usual. The first estimates come after about a day, and tips after about a week.
 
-<img src="screenshots/first-day.png" width="260" alt="Just installed: recording since today, first answers tomorrow">
+<img src="screenshots/first-day.png" width="260" alt="Just installed: recording since today, nothing measured yet">
 
 Used with KOReader v2026.07.1 on a Kindle Paperwhite and a Kobo Libra Colour. Other devices are
 untested; a reading a device doesn't offer is left empty.
@@ -41,13 +41,15 @@ untested; a reading a device doesn't offer is left empty.
 
 ### "Will it last my trip?"
 
-**Overview** gives the hours of reading left, and the days left at your usual use, sleep
-included.
+**Overview** gives the hours of reading left, and the days left at your usual use, sleep included. It
+also shows what an hour of reading and an hour asleep take, from the first ten minutes on; until that is
+reliable it is marked as rough. The page always looks the same: only the line under the battery changes,
+to say whether something needs attention.
 
 ### "It lost a lot overnight. Why?"
 
-If the battery dropped far more than usual during a sleep in the last 7 days, **Overview**
-warns you. Tap the warning to see that night and, when it can tell, the likely cause. Here Wi-Fi
+If the battery dropped far more than usual during a sleep in the last 7 days, the line under the
+battery in **Overview** says so. Tap it to see that night and, when it can tell, the likely cause. Here Wi-Fi
 kept working all night: 16% gone instead of about 1%. **Asleep** lists the last year's sleeps, newest or
 most lost first.
 
@@ -60,6 +62,7 @@ most lost first.
 
 **Causes** shows the battery used per hour at each light level, or with and without Wi-Fi. Tap a bar to split it by the
 other one, so that you compare like with like: on the right, Wi-Fi on and off at the same light.
+Below the bars it says what each adds, and what to do about it.
 
 <p>
 <img src="screenshots/light.png" width="260" alt="Battery used per hour by light: 2.3% with the light off, 6.2% at 76-100%">
