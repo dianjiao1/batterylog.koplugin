@@ -17,15 +17,15 @@ whether last night was normal.
 - **Private.** Everything stays on the device. Book titles are not recorded unless you turn that on.
 - **Honest.** It says "too early to tell" until it has enough data.
 - **Made for e-ink.** Large figures, thin lines, nothing animated; six pages along the bottom, and
-  one tap to change between them. The look follows [Kobalt](https://github.com/nicoverbruggen/kobalt),
-  an e-book reader for e-ink.
+  one tap to change between them. The UI is heavily inspired by
+  [Kobalt](https://github.com/nicoverbruggen/kobalt) ([credits](#credits)).
 - **Black and white or color.** Shades, stripes and labels carry the meaning; color is only an extra.
 
 ## Install
 
-1. Copy the `batterylog.koplugin` folder into `koreader/plugins/` on the device:
+1. Download `batterylog.koplugin.zip` from the [latest release](../../releases/latest) and unzip it.
+   Copy the `batterylog.koplugin` folder into `koreader/plugins/` on the device:
    `/mnt/us/koreader/plugins/` on a Kindle, `/mnt/onboard/.adds/koreader/plugins/` on a Kobo.
-   You can leave out `README.md` and `screenshots/`.
 2. Restart KOReader. Recording starts by itself.
 3. Open **Tools → Battery log → Open Battery log**. To open it while reading, assign
    the **Battery log** action to a gesture.
@@ -36,6 +36,12 @@ Then read as usual. The first estimates come after about a day, and tips after a
 
 Used with KOReader v2026.07.1 on a Kindle Paperwhite and a Kobo Libra Colour. Other devices are
 untested; a reading a device doesn't offer is left empty.
+
+**To update,** delete the old `batterylog.koplugin` folder, copy the new one and restart KOReader. Your
+records are kept elsewhere, so they stay.
+
+**To remove it,** delete that folder. To delete the records too, first use *Delete all recorded data* in the
+plugin's menu, or delete `koreader/settings/batterylog.sqlite3` afterwards.
 
 ## What you can use it for
 
@@ -142,9 +148,15 @@ yet. The records take a few MB a year, in `koreader/settings/batterylog.sqlite3`
 - Time while charging, while recording was off, or around a crash is left out of the averages.
 - Bluetooth can't be read on every device. It then shows as `?`.
 
+## Something wrong?
+
+[Open an issue](../../issues) with your device, the KOReader version, and any lines with `batterylog` in
+`koreader/crash.log`. Reports from devices other than the two above are welcome, also when everything works.
+
 ## For developers
 
-The tests are in this repository's `tests/batterylog/`: `luajit tests/batterylog/run.lua`.
+[docs/design.md](docs/design.md) explains what is recorded, how the numbers are made, and why.
+`tools/check.sh` runs the tests; it needs LuaJIT and SQLite, not KOReader.
 
 | File | |
 |---|---|
@@ -156,12 +168,20 @@ The tests are in this repository's `tests/batterylog/`: `luajit tests/batterylog
 | `bl_page.lua`, `bl_draw.lua`, `bl_text.lua` | Layout, drawing, wording |
 | `fonts/`, `icons/` | Loaded from here, so the pages look the same on every device |
 
-Please keep it free of repeating timers, and never let color be the only way to tell two things
+Changes are welcome. Please keep it free of repeating timers, and never let color be the only way to tell two things
 apart.
+
+## Credits
+
+**The UI is heavily inspired by [Kobalt](https://github.com/nicoverbruggen/kobalt)**, Nico Verbruggen's
+e-book reader for e-ink: its serif figures, spaced capitals, shaded bands, and black for what is selected.
+Thank you! None of Kobalt's code is used, and its author isn't involved in this plugin.
+
+- Fonts: [Instrument Serif](https://github.com/Instrument/instrument-serif) and
+  [IBM Plex](https://github.com/IBM/plex), under the SIL Open Font License.
+- Icons: [Phosphor](https://phosphoricons.com) (MIT), except `battery.svg`.
+- [KOReader](https://github.com/koreader/koreader), which it runs in.
 
 ## License
 
-[GNU AGPL v3](../../LICENSE), like KOReader. The fonts, Instrument Serif and IBM Plex, are under the
-SIL Open Font License; the icons are from [Phosphor](https://phosphoricons.com) (MIT), except
-`battery.svg`. Their licenses are in `fonts/` and `icons/`. Kobalt is a model for the design only: none
-of its code is used, and its author has no part in this plugin.
+[GNU AGPL v3](LICENSE), like KOReader. The licenses of the fonts and icons are in `fonts/` and `icons/`.

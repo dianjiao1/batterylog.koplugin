@@ -1,0 +1,10 @@
+# Left out of the release zip (tools/build-zip.sh): not needed on the device
+/.gitattributes export-ignore
+/.gitignore     export-ignore
+/.github        export-ignore
+/CLAUDE.md      export-ignore
+/README.md      export-ignore
+/docs           export-ignore
+/screenshots    export-ignore
+/tests          export-ignore
+/tools          export-ignore

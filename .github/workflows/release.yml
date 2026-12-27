@@ -1,0 +1,20 @@
+# Pushing a tag such as v0.5.1 makes a release with the zip to install.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: The tag must match the version in _meta.lua
+        run: grep -qF "version = \"${GITHUB_REF_NAME#v}\"" _meta.lua
+      - run: sudo apt-get update && sudo apt-get install -y luajit libsqlite3-0 tzdata
+      - run: tools/check.sh
+      - run: tools/build-zip.sh "$GITHUB_REF_NAME"
+      - run: gh release create "$GITHUB_REF_NAME" dist/batterylog.koplugin.zip --verify-tag --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

@@ -1,9 +1,9 @@
--- Tests for Battery log, on this computer: luajit tests/batterylog/run.lua [name]
+-- Tests for Battery log, on this computer: luajit tests/run.lua [name]
 -- With a name, only the tests with that in theirs. No KOReader or device needed;
 -- how it looks, and what a device's files hold, can only be seen on a device.
 
 local HERE = arg[0]:match("^(.*/)") or "./"
-package.path = HERE .. "?.lua;" .. HERE .. "../../ownplugins/batterylog.koplugin/?.lua;" .. package.path
+package.path = HERE .. "?.lua;" .. HERE .. "../?.lua;" .. package.path
 local Env = require("env")
 local Analysis, Collector = require("bl_analysis"), require("bl_collector")
 local Dashboard, Advanced = require("bl_dashboard"), require("bl_advanced")
