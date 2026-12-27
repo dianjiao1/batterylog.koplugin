@@ -1,0 +1,120 @@
+-- Decides when a sample is taken and what goes in it. It knows nothing about
+-- KOReader's widgets: main.lua feeds it events, and tests can do the same.
+
+local Recorder = {}
+Recorder.__index = Recorder
+
+local PROC_EVERY = 15 * 60 -- seconds between process snapshots while awake
+local MERGE_WITHIN = 5     -- quick changes (dragging the light slider) make one row
+local FLUSH_ROWS = 10
+local KEEP_PROCS = 12
+
+-- reasons after which the rows are written at once
+local FLUSH_ON = { start = true, suspend = true, exit = true, charging = true,
+                   unplugged = true, close = true }
+-- reasons that may be folded into the row just before
+local MERGEABLE = { frontlight = true, screen = true, wifi = true, tick = true }
+
+--- args: collector, store, env = { device, powerd, network },
+--  clock = { wall(), up() }, screen() -> { context, top, doc_type, book, ... }
+function Recorder.new(args)
+    args.asleep = false
+    args.page_turns, args.inputs = 0, 0
+    args.prev = {}
+    return setmetatable(args, Recorder)
+end
+
+local function delta(now, before)
+    if not now or not before then return nil end
+    -- a counter that went backwards was reset (reboot, Wi-Fi module reloaded)
+    if now < before then return now end
+    return now - before
+end
+
+function Recorder:snapshotProcesses(up, wall, mode)
+    if not self.track_processes() then
+        self.proc_snapshot = nil
+        return
+    end
+    local now = self.collector.processes()
+    if self.proc_snapshot then
+        for _, p in ipairs(self.collector.processDelta(self.proc_snapshot, now, KEEP_PROCS)) do
+            table.insert(self.store.procs, {
+                start_ts = self.proc_wall, end_ts = wall, mode = mode,
+                name = p.name, cpu_s = p.cpu_s,
+            })
+        end
+    end
+    self.proc_snapshot, self.proc_up, self.proc_wall = now, up, wall
+end
+
+function Recorder:sample(reason)
+    local up, wall = self.clock.up(), self.clock.wall()
+    -- the span that just ended had the old state of asleep
+    local span_mode = self.asleep and "sleep" or "awake"
+    if reason == "suspend" then self.asleep = true
+    elseif reason == "resume" or reason == "start" then self.asleep = false end
+
+    local row = self.collector.read(self.env)
+    row.ts, row.up, row.reason = wall, up, reason
+    row.mode = (reason == "exit" and "closed") or (self.asleep and "sleep") or "awake"
+    for k, v in pairs(self.screen()) do row[k] = v end
+
+    if row.mode ~= "awake" then
+        -- the light goes off for sleep, though KOReader may not have done it yet
+        if row.fl_on then row.fl_on, row.fl_pct = 0, 0 end
+        -- and a Kobo switches Wi-Fi off just after telling plugins
+        if row.mode == "sleep" and self.env.device:isKobo() then row.wifi = 0 end
+    end
+
+    local device, prev = self.env.device, self.prev
+    local standby = device.total_standby_time or 0
+    local suspend = device.total_suspend_time or 0
+    if prev.seen and reason ~= "start" then
+        row.page_turns, row.inputs = self.page_turns, self.inputs
+        row.standby_s = self.to_s(standby - prev.standby)
+        row.suspend_s = self.to_s(suspend - prev.suspend)
+        row.cpu_s = delta(row.cpu_total, prev.cpu)
+        row.rx_bytes = delta(row.rx_total, prev.rx)
+        row.tx_bytes = delta(row.tx_total, prev.tx)
+    end
+    self.prev = { seen = true, standby = standby, suspend = suspend,
+                  cpu = row.cpu_total, rx = row.rx_total, tx = row.tx_total }
+    self.page_turns, self.inputs = 0, 0
+
+    if reason == "start" or reason == "suspend" or reason == "resume" or reason == "exit"
+       or (self.proc_up and up - self.proc_up >= PROC_EVERY) then
+        if reason == "start" then self.proc_snapshot = nil end
+        self:snapshotProcesses(up, wall, span_mode)
+    end
+
+    local rows = self.store.samples
+    local last = rows[#rows]
+    if last and MERGEABLE[reason] and MERGEABLE[last.reason] and last.mode == row.mode
+       and up - last.up < MERGE_WITHIN then
+        -- keep when it started and the battery then; take the newer state
+        for _, k in ipairs({ "ts", "up", "batt", "charge_now" }) do row[k] = last[k] end
+        for _, k in ipairs({ "page_turns", "inputs", "standby_s", "suspend_s",
+                             "cpu_s", "rx_bytes", "tx_bytes" }) do
+            if row[k] or last[k] then row[k] = (row[k] or 0) + (last[k] or 0) end
+        end
+        rows[#rows] = row
+    else
+        rows[#rows + 1] = row
+    end
+    self.last_up, self.last_context = up, row.context
+
+    if FLUSH_ON[reason] or #rows >= FLUSH_ROWS then self.store:flush() end
+end
+
+--- Called on user input. Cheap: nearly always just two comparisons.
+function Recorder:poll(interval, context)
+    if self.asleep then return end
+    if context ~= self.last_context then
+        self:sample("screen")
+    elseif not self.last_up or self.clock.up() - self.last_up >= interval then
+        self:sample("tick")
+    end
+end
+
+return Recorder
