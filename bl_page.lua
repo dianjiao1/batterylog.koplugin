@@ -491,6 +491,11 @@ end
 -- first), fit }. With fit, it should all be on one page: it's tried with
 -- compact = 0, then 1 and 2.
 local Page = InputContainer:extend{
+    -- For SimpleUI. It brings its home screen back only after a full-screen page
+    -- with a name (or a title bar): without one, sleeping here loses it. But it
+    -- also closes the home screen when such a page opens, unless told to keep it.
+    name = "batterylog",
+    _sui_keep_homescreen = true,
     covers_fullscreen = true,
 }
 
@@ -707,11 +712,16 @@ end
 
 function Page:onTapPage(_arg, ges)
     -- the rest of a burst of taps was meant for the page before this one
-    if not self.shown_at or time.now() - self.shown_at < time.ms(400) then return true end
+    if self.closing or not self.shown_at or time.now() - self.shown_at < time.ms(400) then return true end
     local x, y = ges.pos.x, ges.pos.y
     if y < self.header.h then
         local cell = px(CELL)
-        if x >= self.header.w - cell then self:closeAll()
+        if x >= self.header.w - cell then
+            -- Not before the other taps that came with this one are done: the main
+            -- menu's button is right below X, and SimpleUI doesn't bring its home
+            -- screen back while a menu is open.
+            self.closing = true
+            UIManager:nextTick(function() self:closeAll() end)
         elseif self.def.menu and x >= self.header.w - 2 * cell then self.def.menu(self)
         elseif not self.def.tabs and x < cell * 2 then self:onClose() end
         return true

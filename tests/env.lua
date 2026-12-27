@@ -134,6 +134,10 @@ provide("ui/uimanager", {
         if w.onCloseWidget then w:onCloseWidget() end
     end,
     setDirty = function() end,
+    -- at once, unless a test collects them in Env.ticks to run them later
+    nextTick = function(_, fn)
+        if Env.ticks then table.insert(Env.ticks, fn) else fn() end
+    end,
 })
 
 -- for the collector: a real folder stands in for the device's / (Collector.root)

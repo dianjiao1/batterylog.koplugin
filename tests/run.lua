@@ -624,6 +624,35 @@ test("pages: a sleep that lost next to nothing says <1 wherever it is shown", fu
     Env.closeAll()
 end)
 
+test("pages: every page has a name, which SimpleUI needs to bring its home screen back", function()
+    open(badNight())
+    for _, tab in ipairs({ false, "sleeps" }) do
+        if tab then Dashboard:goTo(tab) end
+        local _text, page = Env.paint()
+        same(page.name, "batterylog")
+        same(page.covers_fullscreen, true)
+        same(page._sui_keep_homescreen, true)
+    end
+    Env.closeAll()
+end)
+
+test("pages: a second tap on X doesn't reach what is below", function()
+    open(badNight())
+    local sleeps = Analysis.sleeps(Dashboard.store, 0)
+    Dashboard:sleepPage(sleeps[#sleeps])
+    local _text, page = Env.paint()
+    local x = { pos = { x = page.header.w - 5, y = 5 } }
+    Env.ticks = {}
+    same(page:onTapPage(nil, x), true)
+    same(#Env.stack, 2) -- still there, to take the next tap
+    same(page:onTapPage(nil, x), true)
+    same(#Env.ticks, 1)
+    local close = Env.ticks[1]
+    Env.ticks = nil
+    close()
+    same(#Env.stack, 0)
+end)
+
 test("pages: a bad night is on the first page, with its cause behind it", function()
     local store = badNight()
     open(store)
