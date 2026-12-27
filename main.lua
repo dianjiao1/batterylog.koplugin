@@ -27,9 +27,11 @@ local function settings()
     return G_reader_settings:readSetting(SETTINGS_KEY, {})
 end
 
-local function setting(key, default)
+local DEFAULTS = { enabled = true, processes = true, interval = 120, record_titles = false }
+
+local function setting(key)
     local value = settings()[key]
-    if value == nil then return default end
+    if value == nil then return DEFAULTS[key] end
     return value
 end
 
@@ -49,31 +51,37 @@ local function currentScreen()
     local stack = UIManager._window_stack
     for i = #stack, 1, -1 do
         local name = stack[i].widget.name
-        if name == "homescreen" then
+        -- SimpleUI can keep its home screen hidden below the book
+        if name == "homescreen" and not stack[i].widget._parked then
             row.context = "home"
             break
         end
         if not row.top and type(name) == "string" then row.top = name end
+        if name == "ReaderUI" then break end
     end
     local file = reader and reader.document and reader.document.file
     if file then
         row.doc_type = (util.getFileNameSuffix(file) or ""):lower()
-        if setting("record_titles", false) then
+        if setting("record_titles") then
             row.book = reader.doc_props and reader.doc_props.display_title
         end
     end
     return row
 end
 
-local broken = false
+local MAX_FAULTS = 3
+local faults, fault = 0, nil -- in a row, and the last one
 
--- A fault in here must never get in the way of reading: log it once and stop.
+-- A fault in here must never get in the way of reading: give up after a few in
+-- a row. (A database that can't be written is no fault: see Recorder:flush.)
 local function record(fn, ...)
-    if broken or not recorder then return end
+    if faults >= MAX_FAULTS or not recorder then return end
     local ok, err = pcall(fn, recorder, ...)
-    if not ok then
-        broken = true
-        logger.warn("batterylog: stopped recording:", err)
+    if ok then
+        faults, fault = 0, nil
+    else
+        faults, fault = faults + 1, tostring(err)
+        logger.warn("batterylog:", faults >= MAX_FAULTS and "stopped recording:" or "could not record:", err)
     end
 end
 
@@ -85,11 +93,17 @@ local function env()
     return { device = Device, powerd = Device:getPowerDevice(), network = NetworkMgr }
 end
 
+local store -- keeps rows that couldn't be written yet, also while recording is off
+
+local function getStore()
+    store = store or Store.new(DataStorage:getSettingsDir() .. "/batterylog.sqlite3", Device:canUseWAL())
+    return store
+end
+
 local function newRecorder()
-    local store = Store.new(DataStorage:getSettingsDir() .. "/batterylog.sqlite3", Device:canUseWAL())
     return Recorder.new{
         collector = Collector,
-        store = store,
+        store = getStore(),
         env = env(),
         clock = {
             wall = os.time,
@@ -98,7 +112,7 @@ local function newRecorder()
         },
         to_s = time.to_s,
         screen = currentScreen,
-        track_processes = function() return setting("processes", true) end,
+        track_processes = function() return setting("processes") end,
     }
 end
 
@@ -110,7 +124,7 @@ local BatteryLog = WidgetContainer:extend{
 function BatteryLog:init()
     self:onDispatcherRegisterActions()
     if self.ui and self.ui.menu then self.ui.menu:registerToMainMenu(self) end
-    if setting("enabled", true) then self:start() end
+    if setting("enabled") then self:start() end
 end
 
 function BatteryLog:start()
@@ -135,8 +149,7 @@ function BatteryLog:onInputEvent()
     self.poll_pending = true
     UIManager:nextTick(function()
         self.poll_pending = false
-        if not recorder then return end
-        record(Recorder.poll, setting("interval", 120), currentScreen().context)
+        record(function(r) r:poll(setting("interval"), currentScreen().context) end)
     end)
 end
 
@@ -179,7 +192,7 @@ function BatteryLog:onReboot() sample("exit") end
 
 -- KOReader is saving its own settings (every few minutes, and before sleep)
 function BatteryLog:onFlushSettings()
-    record(function(r) r.store:flush() end)
+    record(Recorder.flush)
 end
 
 ------------------------------------------------------------ menu and actions
@@ -192,15 +205,16 @@ end
 
 function BatteryLog:onShowBatteryLog()
     local Dashboard = require("bl_dashboard")
-    -- with recording off, read what's there without starting to record
-    local store = (recorder or newRecorder()).store
     local ok, err = pcall(function()
-        if setting("enabled", true) then sample("tick") end
+        if setting("enabled") then sample("tick") end
         Dashboard:show{
-            store = store,
+            store = getStore(), -- also with recording off
+            prefs = settings(),
             export_dir = DataStorage:getFullDataDir() .. "/batterylog",
             device_name = Device.model,
             now = function() return Collector.read(env()) end,
+            status = function() return self:status() end,
+            setRecording = function(on) self:setRecording(on) end,
         }
     end)
     if not ok then
@@ -211,8 +225,22 @@ function BatteryLog:onShowBatteryLog()
     return true
 end
 
-local function toggle(key, default)
-    settings()[key] = not setting(key, default)
+--- { enabled, error (nil if all is well), stopped (it won't try again by itself) }
+function BatteryLog:status()
+    return { enabled = setting("enabled"), stopped = faults >= MAX_FAULTS,
+             error = fault or (recorder and #store.samples > 0 and recorder.write_error) or nil }
+end
+
+function BatteryLog:setRecording(on)
+    if on and recorder and faults < MAX_FAULTS then return end
+    if recorder then sample("off") end
+    settings().enabled = on
+    recorder, faults, fault = nil, 0, nil
+    if on then self:start() end
+end
+
+local function toggle(key)
+    settings()[key] = not setting(key)
 end
 
 function BatteryLog:addToMainMenu(menu_items)
@@ -220,41 +248,47 @@ function BatteryLog:addToMainMenu(menu_items)
     for __, seconds in ipairs({ 60, 120, 300, 600 }) do
         intervals[#intervals + 1] = {
             text = T(_("%1 min"), seconds / 60),
-            checked_func = function() return setting("interval", 120) == seconds end,
+            checked_func = function() return setting("interval") == seconds end,
             radio = true,
             callback = function() settings().interval = seconds end,
         }
     end
     menu_items.batterylog = {
         text = _("Battery log"),
-        sorting_hint = "more_tools",
+        sorting_hint = "tools",
         sub_item_table = {
-            { text = _("Dashboard"), callback = function() self:onShowBatteryLog() end },
+            { text = _("Open Battery log"), callback = function() self:onShowBatteryLog() end },
             {
-                text = _("Record"),
-                checked_func = function() return setting("enabled", true) end,
-                callback = function()
-                    toggle("enabled", true)
-                    if setting("enabled", true) then
-                        recorder, broken = nil, false
-                        self:start()
-                    else
-                        sample("exit")
-                        recorder = nil
-                    end
+                text_func = function()
+                    local status = self:status()
+                    return status.enabled and status.error and _("Keep recording (having trouble: open Battery log)")
+                        or _("Keep recording")
+                end,
+                checked_func = function() return setting("enabled") end,
+                callback = function(touchmenu)
+                    if not setting("enabled") then return self:setRecording(true) end
+                    UIManager:show(require("ui/widget/confirmbox"):new{
+                        text = _("Stop recording? What the battery does from now on will be missing from Battery log. "
+                            .. "What is already recorded stays."),
+                        ok_text = _("Stop recording"),
+                        ok_callback = function()
+                            self:setRecording(false)
+                            if touchmenu then touchmenu:updateItems() end
+                        end,
+                    })
                 end,
             },
             {
-                text = _("Record processes"),
-                checked_func = function() return setting("processes", true) end,
-                callback = function() toggle("processes", true) end,
+                text = _("Record background processes"),
+                checked_func = function() return setting("processes") end,
+                callback = function() toggle("processes") end,
             },
             {
                 text = _("Record book titles"),
-                checked_func = function() return setting("record_titles", false) end,
-                callback = function() toggle("record_titles", false) end,
+                checked_func = function() return setting("record_titles") end,
+                callback = function() toggle("record_titles") end,
             },
-            { text = _("Longest gap between samples while in use"), sub_item_table = intervals },
+            { text = _("Check the battery every (while in use)"), sub_item_table = intervals },
             {
                 text = _("Delete all recorded data"),
                 keep_menu_open = true,
@@ -263,8 +297,7 @@ function BatteryLog:addToMainMenu(menu_items)
                         text = _("Delete everything Battery log has recorded?"),
                         ok_text = _("Delete"),
                         ok_callback = function()
-                            local r = recorder or newRecorder()
-                            r.store:clear()
+                            getStore():clear()
                         end,
                     })
                 end,

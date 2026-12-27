@@ -16,12 +16,19 @@ local SAMPLE_COLUMNS = {
 local TEXT_COLUMNS = { reason = true, mode = true, context = true, top = true,
                        doc_type = true, book = true, governor = true }
 local PROC_COLUMNS = { "start_ts", "end_ts", "mode", "name", "cpu_s" }
-
-Store.SAMPLE_COLUMNS = SAMPLE_COLUMNS
+-- charge cycles that are over, so that Analysis.cycles needn't go through everything
+local CYCLE_COLUMNS = { "first", "last", "start_ts", "end_ts", "level_from", "level_to", "awake", "drop_sum", "plugged" }
 
 -- A sample is the state from its time until the next one. This view pairs them
 -- up: the state columns come from the first, the counters and the battery drop
 -- from what happened until the second.
+-- mode: awake, sleep, closed (KOReader was not running), off (recording was
+-- switched off) or unknown (KOReader stopped without saying so: a crash, a
+-- flat battery, USB storage mode). 0.1 wrote "exit" and then closed its
+-- windows, hence the look back for an exit just before.
+-- charging: also when the level rose by itself. A rise of 1% back to a level
+-- seen just before is the gauge wavering, and counts as negative drain. The
+-- "charging" sample is the moment of plugging in: until then nothing charged.
 local INTERVALS = [[
 CREATE VIEW intervals AS
 SELECT
@@ -29,8 +36,16 @@ SELECT
     a.ts AS start_ts,
     b.ts AS end_ts,
     CASE WHEN b.reason <> 'start' AND b.up >= a.up THEN b.up - a.up ELSE b.ts - a.ts END AS secs,
-    CASE WHEN b.reason = 'start' THEN 'closed' ELSE a.mode END AS mode,
-    CASE WHEN a.charging = 1 OR b.charging = 1 OR b.batt > a.batt THEN 1 ELSE 0 END AS charging,
+    CASE WHEN b.reason <> 'start' OR a.mode IN ('closed', 'off') THEN a.mode
+         WHEN EXISTS (SELECT 1 FROM samples c WHERE c.id BETWEEN a.id - 3 AND a.id - 1
+                      AND c.reason = 'exit' AND abs(a.ts - c.ts) <= 10) THEN 'closed'
+         ELSE 'unknown' END AS mode,
+    CASE WHEN a.charging = 1 OR (b.charging = 1 AND b.reason <> 'charging') THEN 1
+         WHEN b.batt <= a.batt OR a.batt IS NULL OR b.batt IS NULL THEN 0
+         WHEN b.batt = a.batt + 1 AND b.reason NOT IN ('start', 'charging')
+              AND EXISTS (SELECT 1 FROM samples c WHERE c.id BETWEEN a.id - 4 AND a.id - 1
+                          AND c.batt = b.batt) THEN 0
+         ELSE 1 END AS charging,
     a.batt AS batt_start,
     b.batt AS batt_end,
     -- the fuel gauge's finer number, unless it disagrees with the percentage
@@ -45,8 +60,7 @@ SELECT
     a.wifi, a.bt, a.ssh, a.temp, a.current_now, a.voltage_now,
     a.load1, a.mem_kb, a.governor,
     b.page_turns, b.inputs, b.standby_s, b.suspend_s, b.cpu_s, b.rx_bytes, b.tx_bytes
-FROM samples a JOIN samples b ON b.id = a.id + 1
-]]
+FROM samples a JOIN samples b ON b.id = a.id + 1]]
 
 function Store.new(path, use_wal)
     return setmetatable({ path = path, use_wal = use_wal, samples = {}, procs = {} }, Store)
@@ -54,9 +68,19 @@ end
 
 function Store:open()
     local conn = SQ3.open(self.path)
+    local ok, err = pcall(self.prepare, self, conn)
+    if not ok then
+        conn:close()
+        error(err, 0)
+    end
+    return conn
+end
+
+function Store:prepare(conn)
     conn:set_busy_timeout(1000)
     if not self.ready then
         conn:exec(self.use_wal and "PRAGMA journal_mode=WAL" or "PRAGMA journal_mode=TRUNCATE")
+        conn:exec("BEGIN")
         local columns = {}
         for _, name in ipairs(SAMPLE_COLUMNS) do
             columns[#columns + 1] = name .. (TEXT_COLUMNS[name] and " TEXT" or " NUMERIC")
@@ -65,16 +89,18 @@ function Store:open()
             .. table.concat(columns, ", ") .. ")")
         conn:exec("CREATE TABLE IF NOT EXISTS procs (start_ts NUMERIC, end_ts NUMERIC, "
             .. "mode TEXT, name TEXT, cpu_s NUMERIC)")
+        conn:exec("CREATE TABLE IF NOT EXISTS cycles (" .. table.concat(CYCLE_COLUMNS, " NUMERIC, ") .. " NUMERIC)")
         conn:exec("CREATE INDEX IF NOT EXISTS samples_ts ON samples (ts)")
-        conn:exec("DROP VIEW IF EXISTS intervals")
-        conn:exec(INTERVALS)
+        conn:exec("CREATE INDEX IF NOT EXISTS procs_end ON procs (end_ts)")
+        -- only written when it changed, not at every start
+        if conn:rowexec("SELECT sql FROM sqlite_master WHERE type = 'view' AND name = 'intervals'") ~= INTERVALS then
+            conn:exec("DROP VIEW IF EXISTS intervals")
+            conn:exec(INTERVALS)
+            conn:exec("DELETE FROM cycles") -- worked out from the old one
+        end
+        conn:exec("COMMIT")
         self.ready = true
     end
-    return conn
-end
-
-function Store:pending()
-    return #self.samples + #self.procs
 end
 
 local function insert(conn, table_name, columns, rows)
@@ -93,53 +119,70 @@ local function insert(conn, table_name, columns, rows)
     stmt:close()
 end
 
-function Store:flush()
-    if self:pending() == 0 then return end
+-- fn(conn) in one transaction
+function Store:write(fn)
     local conn = self:open()
     local ok, err = pcall(function()
         conn:exec("BEGIN")
-        insert(conn, "samples", SAMPLE_COLUMNS, self.samples)
-        insert(conn, "procs", PROC_COLUMNS, self.procs)
+        fn(conn)
         conn:exec("COMMIT")
     end)
     if not ok then pcall(conn.exec, conn, "ROLLBACK") end
     conn:close()
     if not ok then error(err) end
+end
+
+function Store:flush()
+    if #self.samples + #self.procs == 0 then return end
+    self:write(function(conn)
+        insert(conn, "samples", SAMPLE_COLUMNS, self.samples)
+        insert(conn, "procs", PROC_COLUMNS, self.procs)
+    end)
     self.samples, self.procs = {}, {}
 end
 
---- Rows of a query as a list of { column = value }, numbers as Lua numbers.
-function Store:query(sql)
-    self:flush()
+function Store:keepCycles(rows)
+    self:write(function(conn) insert(conn, "cycles", CYCLE_COLUMNS, rows) end)
+end
+
+--- Calls fn(values, header) for every row of a query, one at a time. values is
+-- a list with holes for NULL; numbers are Lua numbers.
+function Store:each(sql, fn)
+    pcall(self.flush, self) -- if it can't be written now, still show what's there
     local conn = self:open()
-    local ok, result = pcall(function()
+    local ok, err = pcall(function()
         local stmt = conn:prepare(sql)
-        local rows, header = {}, {}
+        local header = {}
         local values = stmt:step({}, header)
         while values do
-            local row = {}
-            for i, name in ipairs(header) do
-                local v = values[i]
-                if type(v) == "cdata" then v = tonumber(v) end
-                row[name] = v
+            for i = 1, #header do
+                if type(values[i]) == "cdata" then values[i] = tonumber(values[i]) end
             end
-            rows[#rows + 1] = row
+            fn(values, header)
             values = stmt:step({})
         end
         stmt:close()
-        return { rows = rows, header = header }
     end)
     conn:close()
-    if not ok then error(result) end
-    return result.rows, result.header
+    if not ok then error(err, 0) end
+end
+
+--- Rows of a query as a list of { column = value }.
+function Store:query(sql)
+    local rows = {}
+    self:each(sql, function(values, names)
+        local row = {}
+        for i, name in ipairs(names) do row[name] = values[i] end
+        rows[#rows + 1] = row
+    end)
+    return rows
 end
 
 function Store:clear()
     self.samples, self.procs = {}, {}
-    local conn = self:open()
-    conn:exec("DELETE FROM samples")
-    conn:exec("DELETE FROM procs")
-    conn:close()
+    self:write(function(conn)
+        for _, name in ipairs({ "samples", "procs", "cycles" }) do conn:exec("DELETE FROM " .. name) end
+    end)
 end
 
 return Store

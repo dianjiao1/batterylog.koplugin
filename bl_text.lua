@@ -1,0 +1,131 @@
+-- How numbers, times and names are put into words.
+
+local Analysis = require("bl_analysis")
+local datetime = require("datetime")
+local _ = require("gettext")
+local T = require("ffi/util").template
+
+local Text = {}
+
+-- one decimal below 10, none above, and no ".0"
+local function number(n)
+    local s = string.format(math.abs(n) < 9.95 and "%.1f" or "%.0f", n)
+    s = s:gsub("%.0$", "")
+    return s == "-0" and "0" or s
+end
+Text.number = number
+
+function Text.percent(n) return string.format("%.0f%%", math.max(0, n)) end
+
+--- What a sleep lost, for a figure: "3", or "<1"
+function Text.lost(n) return n < 0.5 and "<1" or string.format("%.0f", n) end
+
+--- For forecasts: no more digits than they deserve.
+function Text.roughly(n)
+    if n >= 20 then return string.format("%.0f", math.floor(n / 5 + 0.5) * 5) end
+    return string.format("%.0f", math.max(1, n))
+end
+
+--- What went wrong, without where in the code: that's in crash.log.
+function Text.error(err)
+    return (tostring(err):match("^[^\n]*"):gsub("%S+%.lua:%d+: ", ""))
+end
+
+--- For the first page: "4%", "less than 1%"
+function Text.about(n)
+    return n < 0.95 and _("less than 1%") or T(_("about %1"), string.format("%.0f%%", n))
+end
+
+function Text.duration(secs)
+    if secs >= 48 * 3600 then return T(_("%1 days"), number(secs / 86400)) end
+    if secs >= 3600 then return T(_("%1 h"), number(secs / 3600)) end
+    return T(_("%1 min"), math.floor(secs / 60 + 0.5))
+end
+
+--- "3.1 h" as "3.1", "h"
+function Text.split(text)
+    local figure, unit = text:match("^(%S+)%s+(.+)$")
+    return figure or text, unit
+end
+
+--- "4.2% an hour"
+function Text.perHour(rate)
+    if rate < 0.05 then return _("almost nothing") end
+    return T(_("%1 an hour"), number(rate) .. "%")
+end
+
+--- "4.21 ± 0.3 %/h, over 18 h", for the Advanced pages
+function Text.exact(g)
+    if g.secs < 3600 and g.err > 2 then return T(_("too little data, over %1"), Text.duration(g.secs)) end
+    local err = g.err < 0.005 and "< 0.01" or string.format(g.err >= 9.95 and "%.0f" or g.err >= 0.1 and "%.1f" or "%.2f", g.err)
+    return T(_("%1, over %2"), string.format("%.2f ± %s %%/h", g.rate, err), Text.duration(g.secs))
+end
+
+function Text.time(ts)
+    return datetime.secondsToHour(ts, G_reader_settings:isTrue("twelve_hour_clock"))
+end
+
+function Text.date(ts) return (os.date("%a %d %b", ts):gsub(" 0", " ")) end
+
+function Text.month(ts) return os.date("%b %Y", ts) end
+
+local function dayStart(ts, add)
+    local d = os.date("*t", ts)
+    return os.time{ year = d.year, month = d.month, day = d.day + (add or 0), hour = 0 }
+end
+Text.dayStart = dayStart
+
+--- Today, Yesterday, or the date.
+function Text.day(ts)
+    local day, now = dayStart(ts), os.time()
+    if day == dayStart(now) then return _("Today") end
+    if day == dayStart(now, -1) then return _("Yesterday") end
+    return Text.date(ts)
+end
+
+--- "Sat 26 Dec, 23:10 – 07:40"
+function Text.span(from, to) return Text.day(from) .. ", " .. Text.time(from) .. " – " .. Text.time(to) end
+
+--- "Light 40%, Wi-Fi off"
+function Text.setting(r)
+    local light = not r.fl_pct and "" or r.fl_pct == 0 and _("Light off") or T(_("Light %1"), r.fl_pct .. "%")
+    local wifi = not r.wifi and "" or r.wifi == 0 and _("Wi-Fi off") or _("Wi-Fi on")
+    return light .. ((light ~= "" and wifi ~= "") and ", " or "") .. wifi
+end
+
+-- outside Advanced, which has its own names for these
+local STATES = { awake = _("In use"), sleep = _("Asleep"), charging = _("Charging"), closed = _("Outside KOReader"),
+                 off = _("Recording was off"), unknown = _("Not known") }
+function Text.state(state) return STATES[state] or state end
+
+--- What a stretch used, and how fast if that can be said.
+function Text.used(s)
+    if s.state == "charging" then return T(_("%1 to %2"), s.batt_start .. "%", s.batt_end .. "%") end
+    if s.drop < 0.5 then return _("used less than 1%") end
+    return T(_("used %1"), Text.percent(s.drop))
+end
+
+--- A light or Wi-Fi group, outside Advanced.
+function Text.cost(by, name)
+    if by == "wifi" and name == "connected" then return _("Wi-Fi on") end
+    return Analysis.valueName(by, name)
+end
+
+--- "With the light at 1–10%"
+function Text.with(by, name)
+    if name == "?" then return Analysis.valueName(by, name) end
+    if by == "wifi" then return T(_("With %1"), Text.cost(by, name)) end
+    if name == "off" then return _("With the light off") end
+    return T(_("With the light at %1"), (name:gsub("-", "–")))
+end
+
+--- Names of the held values: "Awake, Wi-Fi off"
+function Text.held(filters)
+    local list = {}
+    for __, d in ipairs(Analysis.DIMENSIONS) do
+        if filters[d.key] then list[#list + 1] = Analysis.valueName(d.key, filters[d.key]) end
+    end
+    return table.concat(list, ", ")
+end
+
+return Text

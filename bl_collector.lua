@@ -67,6 +67,10 @@ local function readBattery(row, powerd)
     -- 0 is what a failed read gives, and a flat device runs nothing
     if batt and batt > 0 then row.batt = batt end
     row.charging = flag(try(function() return powerd:isCharging() end))
+    -- full but still plugged in, where the kernel stops calling that charging
+    if row.batt == 100 and row.charging == 0 and try(function() return powerd:isCharged() end) then
+        row.charging = 1
+    end
     local dir = findBattery()
     if not dir then return end
     -- fuel-gauge readings, finer than whole percent where the kernel has them

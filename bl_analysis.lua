@@ -1,10 +1,14 @@
 -- Grouping the recorded intervals. Drain is always (total drop) / (total time)
 -- of a group, so long intervals weigh more than short ones. Intervals that
--- involve charging are left out.
+-- involve charging are left out, and so is time that wasn't recorded (modes
+-- "off" and "unknown") unless it is asked for.
 
 local _ = require("gettext")
+local T = require("ffi/util").template
 
 local Analysis = {}
+
+local HOUR, DAY = 3600, 86400
 
 local function band(column, limits)
     local parts = { "CASE WHEN " .. column .. " IS NULL THEN '?'" }
@@ -18,35 +22,64 @@ local function band(column, limits)
     return table.concat(parts, " ")
 end
 
+-- The light bands: up to which level, and the name.
+local LIGHT = { { 0, "off" }, { 10, "1-10%" }, { 25, "11-25%" }, { 50, "26-50%" },
+                { 75, "51-75%" }, { false, "76-100%" } }
+
+-- The modes in which the battery's use is known, in the order they are shown.
+Analysis.MODES = { "awake", "sleep", "closed" }
+
+--- The filters for reading; a new table, so that more can be added.
+function Analysis.reading() return { mode = "awake", context = "reader" } end
+
 local function onOff(column)
     return string.format("CASE %s WHEN 1 THEN 'on' WHEN 0 THEN 'off' ELSE '?' END", column)
 end
 
--- expr gives the group's name; names that start with a digit sort by the number
+local MODE_NAMES = { awake = _("Awake"), sleep = _("Asleep"), closed = _("Outside KOReader"),
+                     off = _("Recording off"), unknown = _("Not known") }
+
+-- expr gives the group's name; names that start with a digit sort by the number.
+-- names says how to show one; prefix goes before those it doesn't list.
+-- split: the group changes with the clock, so intervals are cut at each hour.
 Analysis.DIMENSIONS = {
-    { key = "mode", label = _("Power state"), expr = "mode" },
-    { key = "brightness", label = _("Brightness"), expr = band("fl_pct", {
-        { 0, "off" }, { 10, "1-10%" }, { 25, "11-25%" }, { 50, "26-50%" },
-        { 75, "51-75%" }, { false, "76-100%" } }) },
-    { key = "warmth", label = _("Warmth"), expr = band("warmth", {
+    { key = "mode", label = _("Power state"), expr = "mode", names = MODE_NAMES },
+    { key = "brightness", label = _("Light"), prefix = _("Light"), names = { off = _("Light off") },
+      expr = band("fl_pct", LIGHT) },
+    { key = "warmth", label = _("Warmth"), prefix = _("Warmth"), expr = band("warmth", {
         { 0, "0%" }, { 33, "1-33%" }, { 66, "34-66%" }, { false, "67-100%" } }) },
-    { key = "wifi", label = _("Wi-Fi"),
+    { key = "wifi", label = _("Wi-Fi"), prefix = _("Wi-Fi"),
+      names = { off = _("Wi-Fi off"), on = _("Wi-Fi on, not connected"), connected = _("Wi-Fi connected") },
       expr = "CASE wifi WHEN 0 THEN 'off' WHEN 1 THEN 'on' WHEN 2 THEN 'connected' ELSE '?' END" },
-    { key = "bluetooth", label = _("Bluetooth"), expr = onOff("bt") },
-    { key = "context", label = _("Screen in use"), expr = "COALESCE(context, '?')" },
-    { key = "doc_type", label = _("Book format"), expr = "COALESCE(doc_type, 'no book')" },
-    { key = "book", label = _("Book"), expr = "COALESCE(book, '?')" },
-    { key = "pace", label = _("Page turns per hour"),
+    { key = "traffic", label = _("Wi-Fi traffic"), prefix = _("Traffic"), names = { ["0"] = _("No traffic") },
+      expr = band("((rx_bytes + tx_bytes) / 1048576.0 * 3600 / secs)", {
+        { 0, "0" }, { 1, "0-1 MB/h" }, { 10, "1-10 MB/h" }, { 100, "10-100 MB/h" }, { false, "101+ MB/h" } }) },
+    { key = "bluetooth", label = _("Bluetooth"), prefix = _("Bluetooth"), expr = onOff("bt") },
+    { key = "context", label = _("Screen in use"), expr = "COALESCE(context, '?')",
+      names = { reader = _("Reading"), home = _("Home screen"), library = _("Library"), other = _("Other screen") } },
+    { key = "doc_type", label = _("Book format"), expr = "COALESCE(doc_type, 'no book')",
+      names = { ["no book"] = _("No book") } },
+    { key = "book", label = _("Book"), expr = "COALESCE(book, '?')", names = { ["?"] = _("Title not recorded") } },
+    { key = "pace", label = _("Page turns per hour"), prefix = _("Pages an hour:"),
       expr = band("(page_turns * 3600.0 / secs)", {
         { 0, "0" }, { 30, "1-30" }, { 60, "31-60" }, { 120, "61-120" }, { false, "121+" } }) },
-    { key = "night", label = _("Night mode"), expr = onOff("night") },
-    { key = "ssh", label = _("SSH server"), expr = onOff("ssh") },
+    { key = "cpu", label = _("Processor busy"), prefix = _("Processor"),
+      expr = band("(cpu_s * 100.0 / secs)", {
+        { 2, "0-2%" }, { 5, "2-5%" }, { 15, "5-15%" }, { 40, "15-40%" }, { false, "40%+" } }) },
+    { key = "governor", label = _("Processor governor"), expr = "COALESCE(governor, '?')" },
+    { key = "night", label = _("Night mode"), prefix = _("Night mode"), expr = onOff("night") },
+    { key = "rotation", label = _("Rotation"), expr = "COALESCE(CAST(rotation AS TEXT), '?')",
+      names = { ["0"] = _("Upright"), ["1"] = _("Turned right"), ["2"] = _("Upside down"), ["3"] = _("Turned left") } },
+    { key = "ssh", label = _("SSH server"), prefix = _("SSH"), expr = onOff("ssh") },
     { key = "temp", label = _("Battery temperature"), expr = band("temp", {
         { 15, "15 C or less" }, { 25, "16-25 C" }, { 32, "26-32 C" }, { false, "over 32 C" } }) },
-    { key = "day", label = _("Day"),
-      expr = "date(start_ts, 'unixepoch', 'localtime')" },
-    { key = "hour", label = _("Hour of day"),
-      expr = "strftime('%H', start_ts, 'unixepoch', 'localtime')" },
+    { key = "day", label = _("Day"), split = true, expr = "date(s, 'unixepoch', 'localtime')" },
+    { key = "weekday", label = _("Day of the week"), split = true,
+      expr = "strftime('%w', s, 'unixepoch', 'localtime')",
+      names = { ["0"] = _("Sunday"), ["1"] = _("Monday"), ["2"] = _("Tuesday"), ["3"] = _("Wednesday"),
+                ["4"] = _("Thursday"), ["5"] = _("Friday"), ["6"] = _("Saturday") } },
+    { key = "hour", label = _("Hour of day"), split = true, prefix = _("Hour"),
+      expr = "strftime('%H', s, 'unixepoch', 'localtime')" },
 }
 
 local by_key = {}
@@ -54,48 +87,152 @@ for __, d in ipairs(Analysis.DIMENSIONS) do by_key[d.key] = d end
 
 function Analysis.dimension(key) return by_key[key] end
 
+--- "1-10%" with a proper dash
+function Analysis.dash(name) return (name:gsub("(%d)-(%d)", "%1–%2")) end
+
+--- How to show a group's name.
+function Analysis.valueName(key, name)
+    local d = by_key[key]
+    if not (d.names and d.names[name]) and key ~= "book" and key ~= "day" then
+        name = Analysis.dash(name)
+    end
+    if d.names and d.names[name] then return d.names[name] end
+    local y, m, dd = name:match("^(%d+)-(%d+)-(%d+)$")
+    if key == "day" and y then
+        return (os.date("%a %d %b", os.time{ year = y, month = m, day = dd, hour = 12 }):gsub(" 0", " "))
+    end
+    if name == "?" then return T(_("%1 not known"), d.label) end
+    if d.prefix then return d.prefix .. " " .. (name == "on" and _("on") or name == "off" and _("off") or name) end
+    return name
+end
+
 local function quote(s) return "'" .. tostring(s):gsub("'", "''") .. "'" end
 
-local function where(opts)
-    local conds = { "charging = 0", "secs > 0", "secs < 1209600", "drop_pct IS NOT NULL" }
-    if opts.since then
-        conds[#conds + 1] = "start_ts >= " .. math.floor(opts.since)
+-- Only intervals that a rate can be worked out from.
+local USABLE = "secs > 0 AND secs < " .. 14 * DAY .. " AND drop_pct IS NOT NULL"
+
+-- The lowest or highest id with ts in a range, by the index. Ids and times run
+-- together except where the clock was moved, so a week next to the edge is
+-- enough; if nothing was recorded in it, everything beyond the edge is.
+local function edgeId(fn, near, all)
+    local sql = "(SELECT " .. fn .. "(id) FROM samples INDEXED BY samples_ts WHERE %s)"
+    return "COALESCE(" .. sql:format(near) .. ", " .. sql:format(all) .. ")"
+end
+
+-- The condition for intervals that touch the time from since to till. The index
+-- can't be used through the view, so this finds the ids to look at: without
+-- them, every question would go through years of records.
+local function between(since, till)
+    since, till = math.floor(since or 0), math.floor(till or 1e11)
+    local sql = string.format("end_ts > %d AND start_ts < %d", since, till)
+    if since > 0 then
+        sql = sql .. " AND id >= -1 + " .. edgeId("MIN", string.format("ts > %d AND ts <= %d", since, since + 7 * DAY), "ts > " .. since)
     end
-    for key, value in pairs(opts.filters or {}) do
+    if till < os.time() then
+        sql = sql .. " AND id <= " .. edgeId("MAX", string.format("ts < %d AND ts >= %d", till, till - 7 * DAY), "ts < " .. till)
+    end
+    return sql
+end
+
+-- The intervals as rows of a query, cut to since..until and, if asked, at every
+-- hour: s and e are the piece's ends, frac its share of the interval.
+local function pieces(opts, split)
+    local since, till = math.floor(opts.since or 0), math.floor(opts.till or 1e11)
+    local sql = string.format([[
+        clip AS (SELECT *, MAX(start_ts, %d) AS s0, MIN(MAX(start_ts, end_ts), %d) AS e0 FROM intervals
+                 WHERE %s AND %s)]], since, till, between(since, till), USABLE)
+    if split then
+        -- in local time, for zones that aren't a whole number of hours off
+        local now = opts.since and opts.since > 0 and since or os.time()
+        local offset = os.time(os.date("*t", now)) - os.time(os.date("!*t", now))
+        local next_hour = string.format("(CAST((e + %d) / 3600 AS INTEGER) + 1) * 3600 - %d", offset, offset)
+        sql = sql .. string.format([[,
+        cut(pid, s, e) AS (
+            SELECT id, s0, s0 FROM clip
+            UNION ALL
+            SELECT pid, e, MIN(e0, %s) FROM cut JOIN clip ON id = pid WHERE e < e0),
+        piece AS (SELECT clip.*, s, e FROM cut JOIN clip ON id = pid WHERE e > s)]], next_hour)
+    else
+        sql = sql .. ", piece AS (SELECT *, s0 AS s, e0 AS e FROM clip)"
+    end
+    return "WITH RECURSIVE " .. sql .. [[, part AS (
+        SELECT *, CASE WHEN end_ts > start_ts THEN (e - s) * 1.0 / (end_ts - start_ts) ELSE 1.0 END AS frac
+        FROM piece)]]
+end
+
+local function where(opts)
+    local conds = { "charging = 0" }
+    local filters = opts.filters or {}
+    if not (opts.all or filters.mode) then conds[2] = "mode NOT IN ('off', 'unknown')" end
+    for key, value in pairs(filters) do
         conds[#conds + 1] = string.format("(%s) = %s", by_key[key].expr, quote(value))
     end
     return table.concat(conds, " AND ")
 end
 
+local MODE_ORDER = { awake = 1, sleep = 2, closed = 3, unknown = 5 } -- "off" comes first
+
 local function sortKey(name)
     if name == "off" or name == "no book" then return -1, name end
-    return tonumber(name:match("^over (%d+)") or name:match("^%d+")) or math.huge, name
+    return MODE_ORDER[name] or tonumber(name:match("^over (%d+)") or name:match("^%d+")) or math.huge, name
 end
 
---- opts: by (list of one or two dimension keys), filters { key = group name },
---  since (unix time). Returns { { names, secs, drop, rate, turns, n, solid } }.
+------------------------------------------------------------ how sure is it?
+
+-- The level is read in whole percents, so each end of an unbroken stretch is off
+-- by up to half a percent, evenly spread. In between the errors cancel, so only
+-- the number of stretches counts: the total is within about
+-- 2 * sqrt(stretches * (1/12 + 1/12)) percent (two standard deviations). A
+-- stretch of a minute can hardly cross a percent, so short ones count for less.
+function Analysis.error(runs) return 0.82 * math.sqrt(runs) end
+
+-- err: how far off the rate may be, in %/h. solid: good enough to act on, that
+-- is an hour or more, and either within a quarter or a small number anyway.
+function Analysis.judge(g)
+    g.rate = g.drop * HOUR / g.secs
+    g.err = Analysis.error(g.runs) * HOUR / g.secs
+    g.solid = g.secs >= HOUR and (g.err <= 0.3 or g.err <= g.rate / 4)
+    return g
+end
+
+--- opts: by (list of dimension keys, or empty for one total), filters
+--  { key = group name }, since and till (unix time), all (also unrecorded time).
+--  Returns { { names, secs, drop, runs, rate, err, solid } }.
 function Analysis.group(store, opts)
-    local select, group = {}, {}
+    local split, exprs, names = false, {}, {}
     for i, key in ipairs(opts.by) do
-        select[#select + 1] = string.format("%s AS g%d", by_key[key].expr, i)
-        group[#group + 1] = "g" .. i
+        split = split or by_key[key].split
+        exprs[i] = string.format("%s AS g%d", by_key[key].expr, i)
+        names[i] = "g" .. i
     end
-    local rows = store:query(string.format([[
-        SELECT %s, SUM(secs) AS secs, SUM(drop_pct) AS drop_sum,
-               SUM(page_turns) AS turns, COUNT(*) AS n
-        FROM intervals WHERE %s GROUP BY %s]],
-        table.concat(select, ", "), where(opts), table.concat(group, ", ")))
+    for key in pairs(opts.filters or {}) do split = split or by_key[key].split end
+    if #opts.by == 0 then exprs[1], names[1] = "'' AS g1", "g1" end
+    names = table.concat(names, ", ")
+    -- Added up here and not by SQLite, whose window functions take several times
+    -- as long. A run is an unbroken stretch in one group.
+    local groups, list = {}, {}
+    local function endRun(g)
+        if g.run >= 600 then g.runs = g.runs + 1
+        else g.short_runs, g.short_secs = g.short_runs + 1, g.short_secs + g.run end
+        g.run = 0
+    end
+    store:each(pieces(opts, split) .. string.format(" SELECT id, secs * frac, drop_pct * frac, %s FROM part WHERE %s ORDER BY id%s",
+            table.concat(exprs, ", "), where(opts), split and ", s" or ""), function(v)
+        local id, secs, key = v[1], v[2], v[5] and v[4] .. "\n" .. v[5] or v[4]
+        local g = groups[key]
+        if not g then
+            g = { names = { v[4], v[5] }, secs = 0, drop = 0, run = 0, runs = 0, short_runs = 0, short_secs = 0, last = id }
+            groups[key], list[#list + 1] = g, g
+        end
+        if id - g.last > 1 then endRun(g) end
+        g.last, g.run, g.secs, g.drop = id, g.run + secs, g.secs + secs, g.drop + v[3]
+    end)
     local result = {}
-    for __, r in ipairs(rows) do
-        if r.secs >= 60 then -- a few seconds of something say nothing
-        local names = {}
-        for i = 1, #opts.by do names[i] = tostring(r["g" .. i]) end
-        result[#result + 1] = {
-            names = names, secs = r.secs, drop = r.drop_sum, n = r.n, turns = r.turns or 0,
-            rate = r.drop_sum * 3600 / r.secs,
-            -- enough to mean something: the level is read in whole percent
-            solid = r.secs >= 3600 and r.drop_sum >= 3,
-        }
+    for __, g in ipairs(list) do
+        endRun(g)
+        if g.secs >= 60 then -- a few seconds of something say nothing
+            local short = math.min(g.short_runs, 6 * math.max(g.drop, 1) * g.short_secs / g.secs)
+            result[#result + 1] = Analysis.judge{ names = g.names, secs = g.secs, drop = g.drop, runs = g.runs + short }
         end
     end
     table.sort(result, function(a, b)
@@ -110,43 +247,313 @@ function Analysis.group(store, opts)
     return result
 end
 
+--- One group for everything that matches, or nil.
+function Analysis.total(store, opts)
+    opts.by = {}
+    return Analysis.group(store, opts)[1]
+end
+
 --- Totals per mode: { awake = { secs, drop, rate }, sleep = ..., closed = ... }
-function Analysis.totals(store, since)
+function Analysis.totals(store, since, till)
     local totals = {}
-    for __, g in ipairs(Analysis.group(store, { by = { "mode" }, since = since })) do
+    for __, g in ipairs(Analysis.group(store, { by = { "mode" }, since = since, till = till })) do
         totals[g.names[1]] = g
     end
     return totals
 end
 
---- Battery level over time, for the chart.
-function Analysis.levels(store, since)
-    return store:query(string.format(
-        "SELECT ts, batt, mode, charging, reason FROM samples "
-        .. "WHERE ts >= %d AND batt IS NOT NULL ORDER BY id", math.floor(since)))
+--- The percent used in all, from the totals; nil if there are none.
+function Analysis.used(totals)
+    local used
+    for __, mode in ipairs(Analysis.MODES) do
+        if totals[mode] then used = (used or 0) + math.max(0, totals[mode].drop) end
+    end
+    return used
 end
 
---- CPU seconds per hour of each process, awake and asleep.
-function Analysis.processes(store, since)
+--- When recording began, or nil.
+function Analysis.firstTime(store)
+    local r = store:query("SELECT ts FROM samples ORDER BY id LIMIT 1")[1]
+    return r and r.ts
+end
+
+------------------------------------------------------------ stretches of time
+
+--- Every interval between from and to, for the level chart and the day page.
+--  With step (seconds), neighbours in the same state are joined up to that
+--  length: over a year there are far more than a chart has room for.
+function Analysis.timeline(store, from, to, step)
+    local list, last = {}, nil
+    store:each(string.format([[
+        SELECT id, start_ts, end_ts, secs, mode, charging, batt_start, batt_end, drop_pct, fl_pct, wifi
+        FROM intervals WHERE %s AND end_ts >= start_ts
+        AND batt_start IS NOT NULL AND batt_end IS NOT NULL ORDER BY id]], between(from, to)), function(v)
+        local state = v[6] == 1 and "charging" or v[5]
+        if step and last and last.state == state and v[1] == last.last_id + 1 and v[3] - last.start_ts <= step then
+            last.last_id, last.end_ts, last.batt_end = v[1], v[3], v[8]
+            last.secs, last.drop_pct = last.secs + v[4], last.drop_pct + v[9]
+        else
+            last = { id = v[1], last_id = v[1], state = state, start_ts = v[2], end_ts = v[3], secs = v[4],
+                     batt_start = v[7], batt_end = v[8], drop_pct = v[9], fl_pct = v[10], wifi = v[11] }
+            list[#list + 1] = last
+        end
+    end)
+    return list
+end
+
+--- Seconds between from and to in which recording was switched off, also if it still is.
+function Analysis.offTime(store, from, to)
+    local secs = store:query(string.format([[
+        SELECT SUM(MIN(end_ts, %d) - MAX(start_ts, %d)) AS secs FROM intervals
+        WHERE mode = 'off' AND %s]], to, from, between(from, to)))[1]
+    secs = secs and secs.secs or 0
+    local last = store:query("SELECT ts, mode FROM samples ORDER BY id DESC LIMIT 1")[1]
+    if last and last.mode == "off" then
+        secs = secs + math.max(0, math.min(to, os.time()) - math.max(from, last.ts))
+    end
+    return secs
+end
+
+--- Joins neighbours that key() says are alike.
+function Analysis.stretches(timeline, key)
+    local list, last, last_key, last_id = {}, nil, nil, nil
+    for __, r in ipairs(timeline) do
+        local k = key and key(r) or r.state
+        if last and k == last_key and r.id == last_id + 1 then
+            last.end_ts, last.batt_end = r.end_ts, r.batt_end
+            last.secs, last.drop = last.secs + r.secs, last.drop + r.drop_pct
+        else
+            last = { state = r.state, start_ts = r.start_ts, end_ts = r.end_ts, secs = r.secs, drop = r.drop_pct,
+                     batt_start = r.batt_start, batt_end = r.batt_end, fl_pct = r.fl_pct, wifi = r.wifi, runs = 1 }
+            list[#list + 1] = last
+        end
+        last_key, last_id = k, r.last_id
+    end
+    for __, s in ipairs(list) do
+        if s.secs > 0 then Analysis.judge(s) end
+    end
+    return list
+end
+
+local LONG_SLEEP = 3 * HOUR
+local WOKEN_FOR = 180 -- a glance at the clock doesn't make two nights of one
+
+--- Sleeps of an hour or more, oldest first: { start_ts, end_ts, secs, drop,
+--  rate, usual (what one this long usually costs), unusual }. A sleep is
+--  unusual if it lost over 2.5 times as much as this device's sleeps usually do
+--  and at least 3% more; it takes 5 long ones to know what is usual.
+function Analysis.sleeps(store, since)
+    local list, last = {}, nil
+    for __, r in ipairs(store:query(string.format([[
+            SELECT id, start_ts, end_ts, secs, drop_pct, batt_start, batt_end FROM intervals
+            WHERE mode = 'sleep' AND charging = 0 AND %s AND %s ORDER BY id]],
+            USABLE, between(since)))) do
+        local gap = last and r.start_ts - last.end_ts
+        if last and (r.id == last.id + 1 or (gap >= 0 and gap <= WOKEN_FOR and r.batt_start <= last.batt_end)) then
+            last.drop = last.drop + r.drop_pct + last.batt_end - r.batt_start
+            last.secs = last.secs + r.secs + math.max(gap, 0)
+            last.id, last.end_ts, last.batt_end = r.id, r.end_ts, r.batt_end
+        else
+            last = { id = r.id, start_ts = r.start_ts, end_ts = r.end_ts, secs = r.secs, drop = r.drop_pct,
+                     batt_start = r.batt_start, batt_end = r.batt_end, runs = 1 }
+            list[#list + 1] = last
+        end
+    end
+    local sleeps, rates = {}, {}
+    for __, s in ipairs(list) do
+        if s.secs >= HOUR then
+            sleeps[#sleeps + 1] = Analysis.judge(s)
+            s.long = s.secs >= LONG_SLEEP
+            if s.long then rates[#rates + 1] = s.rate end
+        end
+    end
+    if #rates >= 5 then
+        table.sort(rates)
+        local median = math.max(0, rates[math.ceil(#rates / 2)])
+        for __, s in ipairs(sleeps) do
+            s.usual = median * s.secs / HOUR
+            s.unusual = s.drop > 2.5 * s.usual and s.drop - s.usual >= 3
+        end
+    end
+    return sleeps
+end
+
+--- Newest first, or with most those that lost the most percent first.
+function Analysis.sortSleeps(sleeps, most)
+    table.sort(sleeps, function(a, b)
+        if most and a.drop ~= b.drop then return a.drop > b.drop end
+        return a.start_ts > b.start_ts
+    end)
+end
+
+--- From unplugging to plugging in again, newest first: { start_ts, end_ts,
+--  level_from, level_to, awake (seconds), full_days (days from 100% to 0),
+--  current (not plugged in since) }.
+function Analysis.cycles(store)
+    -- those that are over are kept, so only what came after them is looked at
+    local list = store:query("SELECT * FROM cycles ORDER BY first")
+    local last, kept = list[#list], #list
+    for __, r in ipairs(store:query(string.format([[
+            SELECT *, (SELECT batt FROM samples WHERE id = first) AS level_from,
+                   (SELECT batt FROM samples WHERE id = last + 1) AS level_to,
+                   (SELECT MAX(charging) FROM samples WHERE id IN (last + 1, last + 2)) AS plugged
+            FROM (SELECT MIN(start_ts) AS start_ts, MAX(end_ts) AS end_ts, MIN(id) AS first, MAX(id) AS last,
+                         SUM(CASE WHEN mode = 'awake' THEN secs ELSE 0 END) AS awake, SUM(drop_pct) AS drop_sum
+                  FROM (SELECT *, SUM(charging) OVER (ORDER BY id) AS cycle FROM intervals WHERE id > %d)
+                  WHERE charging = 0 GROUP BY cycle) ORDER BY first]], last and last.last or 0))) do
+        r.drop_sum = r.drop_sum or 0
+        local rise = last and (r.level_from or 0) - (last.level_to or 0)
+        if last and last.plugged ~= 1 and rise <= 1 and r.first - last.last == 2 then
+            -- the level only wavered: nothing was plugged in
+            last.drop_sum = last.drop_sum + r.drop_sum - rise
+            last.awake = last.awake + r.awake
+            last.end_ts, last.last, last.level_to, last.plugged = r.end_ts, r.last, r.level_to, r.plugged
+        else
+            last = r
+            list[#list + 1] = r
+        end
+    end
+    -- a cycle can't change any more once there is one after it
+    local over = {}
+    for i = kept + 1, #list - 1 do over[#over + 1] = list[i] end
+    if #over > 0 then pcall(store.keepCycles, store, over) end
+    local result = {}
+    for i = #list, 1, -1 do
+        local c = list[i]
+        local drop, days = c.drop_sum, (c.end_ts - c.start_ts) / DAY
+        c.current = i == #list and c.plugged ~= 1
+        c.full_days = drop >= 20 and days * 100 / drop or nil
+        if drop >= 5 then result[#result + 1] = c end
+    end
+    return result
+end
+
+------------------------------------------------------------ what costs what
+
+local LIGHT_BANDS = {} -- name to place in LIGHT
+for i, l in ipairs(LIGHT) do LIGHT_BANDS[l[2]] = i end
+local ENOUGH = 2 * HOUR -- on both sides, counting only what can be compared
+
+-- strata: list of { high, low }, each { secs, drop, runs }: the two sides with
+-- everything else alike. The extra cost is the average difference within them.
+local function matched(strata)
+    local weight, sum, var = 0, 0, 0
+    local r = { high = 0, low = 0, extra = 0, err = math.huge }
+    for __, pair in ipairs(strata) do
+        local a, b = pair[1], pair[2]
+        if a.secs >= 900 and b.secs >= 900 then
+            local w = a.secs * b.secs / (a.secs + b.secs)
+            local ea, eb = Analysis.error(a.runs) / a.secs, Analysis.error(b.runs) / b.secs
+            weight, sum = weight + w, sum + w * (a.drop / a.secs - b.drop / b.secs)
+            var = var + w * w * (ea * ea + eb * eb)
+            r.high, r.low = r.high + a.secs, r.low + b.secs
+        end
+    end
+    if weight > 0 then r.extra, r.err = sum / weight * HOUR, math.sqrt(var) / weight * HOUR end
+    r.enough = r.high >= ENOUGH and r.low >= ENOUGH and r.err <= 1
+    r.matters = r.enough and r.extra > r.err and r.extra >= 0.3
+    return r
+end
+
+--- What light and Wi-Fi add per hour of reading, like for like: light compared
+--  at the same Wi-Fi state, Wi-Fi at the same light. Each { extra, err, enough,
+--  matters, high, low (seconds) }; light also has above (compared with less).
+function Analysis.extra(store, since)
+    local cells = {}
+    for band_no = 1, #LIGHT do
+        cells[band_no] = {}
+        for wifi = 0, 1 do cells[band_no][wifi] = { secs = 0, drop = 0, runs = 0 } end
+    end
+    local function add(to, from)
+        to.secs, to.drop, to.runs = to.secs + from.secs, to.drop + from.drop, to.runs + from.runs
+    end
+    for __, g in ipairs(Analysis.group(store, { by = { "brightness", "wifi" }, since = since,
+            filters = Analysis.reading() })) do
+        local b = LIGHT_BANDS[g.names[1]]
+        if b and g.names[2] ~= "?" then add(cells[b][g.names[2] == "off" and 0 or 1], g) end
+    end
+    local strata = {}
+    for b = 1, #LIGHT do strata[#strata + 1] = { cells[b][1], cells[b][0] } end
+    local wifi, light = matched(strata), nil
+    -- split the light where the recorded reading says most
+    for i = 1, #LIGHT - 1 do -- the bands above the i-th against the rest
+        strata = {}
+        for w = 0, 1 do
+            local high, low = { secs = 0, drop = 0, runs = 0 }, { secs = 0, drop = 0, runs = 0 }
+            for b = 1, #LIGHT do add(b > i and high or low, cells[b][w]) end
+            strata[#strata + 1] = { high, low }
+        end
+        local r = matched(strata)
+        r.above = LIGHT[i][1]
+        if not light or (r.enough and not light.enough)
+           or (r.enough == light.enough and math.min(r.high, r.low) > math.min(light.high, light.low)) then
+            light = r
+        end
+    end
+    return { light = light, wifi = wifi }
+end
+
+------------------------------------------------------------ processes
+
+--- CPU seconds per hour of each process, awake and asleep, busiest first.
+function Analysis.processes(store, since, till)
+    local range = string.format("end_ts > %d AND start_ts < %d", math.floor(since), math.floor(till or 1e11))
+    if till and till < os.time() then -- they follow each other: none after the first that ends later
+        range = range .. string.format(" AND end_ts <= (SELECT MIN(end_ts) FROM procs WHERE end_ts >= %d)", math.floor(till))
+    end
+    -- only the share of a record that lies inside the period
+    local share = string.format("CASE WHEN end_ts > start_ts THEN (MIN(end_ts, %d) - MAX(start_ts, %d)) * 1.0"
+        .. " / (end_ts - start_ts) ELSE 1.0 END", math.floor(till or 1e11), math.floor(since))
     local rows = store:query(string.format([[
-        SELECT mode, name, SUM(cpu_s) AS cpu_s FROM procs
-        WHERE end_ts >= %d GROUP BY mode, name ORDER BY cpu_s DESC]], math.floor(since)))
+        SELECT mode, name, SUM(cpu_s * %s) AS cpu_s FROM procs
+        WHERE %s GROUP BY mode, name ORDER BY cpu_s DESC]], share, range))
     local spans = store:query(string.format([[
         SELECT mode, SUM(secs) AS secs FROM
-            (SELECT mode, end_ts - start_ts AS secs FROM procs
-             WHERE end_ts >= %d GROUP BY mode, start_ts, end_ts)
-        GROUP BY mode]], math.floor(since)))
+            (SELECT mode, (end_ts - start_ts) * %s AS secs FROM procs WHERE %s GROUP BY mode, start_ts, end_ts)
+        GROUP BY mode]], share, range))
     local secs = {}
     for __, s in ipairs(spans) do secs[s.mode] = s.secs end
     local result = { awake = {}, sleep = {} }
     for __, r in ipairs(rows) do
         if result[r.mode] and secs[r.mode] and secs[r.mode] > 0 then
             table.insert(result[r.mode], {
-                name = r.name, cpu_s = r.cpu_s, per_hour = r.cpu_s * 3600 / secs[r.mode],
+                name = r.name, cpu_s = r.cpu_s, per_hour = r.cpu_s * HOUR / secs[r.mode],
             })
         end
     end
     return result, secs
+end
+
+-- What runs for Wi-Fi: the supplicant and DHCP clients (Kobo, and Kindle too),
+-- Amazon's wifid, and the drivers' own threads.
+local function isWifi(name)
+    return name:match("^wpa_") or name:match("^wifi") or name:match("dhcp") or name:match("^dhclient")
+        or name:match("^dhd") or name:match("^RTW_") or name:match("^ksdioirqd")
+end
+
+--- What ran during a sleep, next to the other sleeps around it: a list of
+--  { name, per_hour, usual }, furthest above its usual first, or nil if there's
+--  too little to compare with; and "wifi" if Wi-Fi made most of the difference.
+function Analysis.sleepProcesses(store, s)
+    local now, now_secs = Analysis.processes(store, s.start_ts, s.end_ts)
+    local all, all_secs = Analysis.processes(store, s.start_ts - 60 * DAY, s.end_ts + 60 * DAY)
+    local own, others = now_secs.sleep or 0, all_secs.sleep or 0
+    others = others - own
+    if own == 0 or others < s.secs * 2 then return nil end
+    local mine, usual = {}, {}
+    for __, p in ipairs(now.sleep) do mine[p.name] = p.cpu_s end
+    for __, p in ipairs(all.sleep) do
+        usual[p.name] = math.max(0, p.cpu_s - (mine[p.name] or 0)) * HOUR / others
+    end
+    local extra, wifi, wifi_usual = 0, 0, 0
+    for __, p in ipairs(now.sleep) do
+        p.usual = usual[p.name] or 0
+        extra = extra + math.max(0, p.per_hour - p.usual)
+        if isWifi(p.name) then wifi, wifi_usual = wifi + p.per_hour, wifi_usual + p.usual end
+    end
+    table.sort(now.sleep, function(a, b) return a.per_hour - a.usual > b.per_hour - b.usual end)
+    local more = wifi - wifi_usual
+    return now.sleep, more >= 5 and wifi >= 3 * wifi_usual and more >= extra / 2 and "wifi" or nil
 end
 
 ------------------------------------------------------------ CSV export
@@ -162,36 +569,29 @@ local function csvValue(v)
     return v
 end
 
-local function writeCsv(path, rows, header, extra_name, extra_value)
-    local f = assert(io.open(path, "w"))
-    local names = { extra_name }
-    for i, h in ipairs(header) do names[i + 1] = h end
-    f:write(table.concat(names, ","), "\n")
-    for __, row in ipairs(rows) do
-        local out = { csvValue(extra_value) }
-        for i, h in ipairs(header) do out[i + 1] = csvValue(row[h]) end
-        f:write(table.concat(out, ","), "\n")
-    end
-    f:close()
-end
-
---- Writes intervals.csv, samples.csv and processes.csv into dir.
+--- Writes intervals.csv, samples.csv and processes.csv into dir, a row at a
+-- time: a year of samples is too much to hold in memory on a reader.
 function Analysis.export(store, dir, device_name)
     local counts = {}
     for __, t in ipairs({
-        { "intervals", "SELECT * FROM intervals ORDER BY id" },
-        { "samples", "SELECT * FROM samples ORDER BY id" },
-        { "processes", "SELECT * FROM procs ORDER BY end_ts, cpu_s DESC" },
+        { "intervals", "intervals", "id" },
+        { "samples", "samples", "id" },
+        { "processes", "procs", "end_ts, cpu_s DESC" },
     }) do
-        local rows, header = store:query(t[2])
-        if #header == 0 then -- no rows: still write the column names
-            local table_name = t[1] == "processes" and "procs" or t[1]
-            for __, c in ipairs(store:query("PRAGMA table_info(" .. table_name .. ")")) do
-                header[#header + 1] = c.name
-            end
-        end
-        writeCsv(dir .. "/" .. t[1] .. ".csv", rows, header, "device", device_name)
-        counts[t[1]] = #rows
+        local columns = {}
+        for i, c in ipairs(store:query("PRAGMA table_info(" .. t[2] .. ")")) do columns[i] = c.name end
+        local f = assert(io.open(dir .. "/" .. t[1] .. ".csv", "w"))
+        f:write("device,", table.concat(columns, ","), "\n")
+        local count = 0
+        local ok, err = pcall(store.each, store, "SELECT * FROM " .. t[2] .. " ORDER BY " .. t[3], function(values)
+            local out = { csvValue(device_name) }
+            for i = 1, #columns do out[i + 1] = csvValue(values[i]) end
+            assert(f:write(table.concat(out, ","), "\n"))
+            count = count + 1
+        end)
+        f:close()
+        if not ok then error(err, 0) end
+        counts[t[1]] = count
     end
     return counts
 end

@@ -8,9 +8,12 @@ local PROC_EVERY = 15 * 60 -- seconds between process snapshots while awake
 local MERGE_WITHIN = 5     -- quick changes (dragging the light slider) make one row
 local FLUSH_ROWS = 10
 local KEEP_PROCS = 12
+local MAX_ROWS = 500       -- kept in memory while the database can't be written
+local RETRY_AFTER = 300    -- seconds before a failed write is tried again
+local EXIT_TAIL = 10       -- seconds in which KOReader closes its windows on the way out
 
 -- reasons after which the rows are written at once
-local FLUSH_ON = { start = true, suspend = true, exit = true, charging = true,
+local FLUSH_ON = { start = true, suspend = true, exit = true, off = true, charging = true,
                    unplugged = true, close = true }
 -- reasons that may be folded into the row just before
 local MERGEABLE = { frontlight = true, screen = true, wifi = true, tick = true }
@@ -48,8 +51,20 @@ function Recorder:snapshotProcesses(up, wall, mode)
     self.proc_snapshot, self.proc_up, self.proc_wall = now, up, wall
 end
 
+-- A failed write keeps the rows for later: the drive may only be busy.
+function Recorder:flush(now)
+    local up = self.clock.up()
+    if not now and self.failed_up and up >= self.failed_up and up - self.failed_up < RETRY_AFTER then return end
+    local ok, err = pcall(self.store.flush, self.store)
+    self.failed_up = not ok and up or nil
+    self.write_error = not ok and tostring(err) or nil
+end
+
 function Recorder:sample(reason)
     local up, wall = self.clock.up(), self.clock.wall()
+    -- closing the book and the windows after "exit" isn't use any more
+    if self.exit_up and up - self.exit_up < EXIT_TAIL and reason ~= "start" and reason ~= "resume" then return end
+    self.exit_up = reason == "exit" and up or nil
     -- the span that just ended had the old state of asleep
     local span_mode = self.asleep and "sleep" or "awake"
     if reason == "suspend" then self.asleep = true
@@ -57,7 +72,7 @@ function Recorder:sample(reason)
 
     local row = self.collector.read(self.env)
     row.ts, row.up, row.reason = wall, up, reason
-    row.mode = (reason == "exit" and "closed") or (self.asleep and "sleep") or "awake"
+    row.mode = (reason == "exit" and "closed") or (reason == "off" and "off") or (self.asleep and "sleep") or "awake"
     for k, v in pairs(self.screen()) do row[k] = v end
 
     if row.mode ~= "awake" then
@@ -82,7 +97,7 @@ function Recorder:sample(reason)
                   cpu = row.cpu_total, rx = row.rx_total, tx = row.tx_total }
     self.page_turns, self.inputs = 0, 0
 
-    if reason == "start" or reason == "suspend" or reason == "resume" or reason == "exit"
+    if reason == "start" or reason == "suspend" or reason == "resume" or reason == "exit" or reason == "off"
        or (self.proc_up and up - self.proc_up >= PROC_EVERY) then
         if reason == "start" then self.proc_snapshot = nil end
         self:snapshotProcesses(up, wall, span_mode)
@@ -104,7 +119,14 @@ function Recorder:sample(reason)
     end
     self.last_up, self.last_context = up, row.context
 
-    if FLUSH_ON[reason] or #rows >= FLUSH_ROWS then self.store:flush() end
+    if #rows > MAX_ROWS then
+        table.remove(rows, 1)
+        rows[1].reason = "start" -- what came before is lost, so the view calls it unknown
+    end
+    if #self.store.procs > MAX_ROWS then table.remove(self.store.procs, 1) end
+    if FLUSH_ON[reason] or #rows >= FLUSH_ROWS then
+        self:flush(reason == "exit" or reason == "off") -- the last chance
+    end
 end
 
 --- Called on user input. Cheap: nearly always just two comparisons.
