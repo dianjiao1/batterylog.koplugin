@@ -1,9 +1,9 @@
 # Battery log
 
-A [KOReader](https://github.com/koreader/koreader) plugin that shows what drains your e-reader's
-battery. It notes the battery level next to what the device was doing (light, Wi-Fi, reading,
-asleep) and turns that into plain answers: how long the battery will last, what uses the most, and
-whether last night was normal.
+Battery log is a [KOReader](https://github.com/koreader/koreader) plugin that shows what drains your e-reader's
+battery. It records the battery level along with what the device was doing: reading or asleep, light on or off,
+Wi-Fi on or off. From that it works out how long the battery will last, what uses the most, and which nights went
+wrong.
 
 <p>
 <img src="screenshots/home.png" width="260" alt="Overview: 57%, about 17 hours of reading left, a warning about one night, battery used per hour reading and asleep, and the last 24 hours">
@@ -11,64 +11,65 @@ whether last night was normal.
 <img src="screenshots/days-color.png" width="260" alt="Battery used each day, on a color screen">
 </p>
 
-*All screenshots are the real plugin running in KOReader's emulator, with invented data.*
+*The screenshots show the real plugin in KOReader's emulator, with invented data.*
 
-- **Light on the battery.** It never wakes the device and has no repeating timer.
-- **Private.** Everything stays on the device. Book titles are not recorded unless you turn that on.
-- **Honest.** It says "too early to tell" until it has enough data.
-- **Made for e-ink.** Large figures, thin lines, nothing animated; six pages along the bottom, and
-  one tap to change between them. The UI is heavily inspired by
-  [Kobalt](https://github.com/nicoverbruggen/kobalt) ([credits](#credits)).
-- **Black and white or color.** Shades, stripes and labels carry the meaning; color is only an extra.
+- **It never wakes your device.** It records only while the device is already awake.
+- **Your data stays on the device.** It leaves out book titles unless you ask for them.
+- **It doesn't guess early.** Until it has enough data, it says so.
+- **It is made for e-ink.** The figures are large, nothing moves, and every page is one or two taps away. It
+  works in black and white; color is a bonus.
+
+The UI is heavily inspired by [Kobalt](https://github.com/nicoverbruggen/kobalt) (see [Credits](#credits)).
 
 ## Install
 
 1. Download `batterylog.koplugin.zip` from the [latest release](../../releases/latest) and unzip it.
-   Copy the `batterylog.koplugin` folder into `koreader/plugins/` on the device:
-   `/mnt/us/koreader/plugins/` on a Kindle, `/mnt/onboard/.adds/koreader/plugins/` on a Kobo.
-2. Restart KOReader. Recording starts by itself.
-3. Open **Tools → Battery log → Open Battery log**. To open it while reading, assign
-   the **Battery log** action to a gesture.
+2. Copy the `batterylog.koplugin` folder to your device:
+   - Kindle: `/mnt/us/koreader/plugins/`
+   - Kobo: `/mnt/onboard/.adds/koreader/plugins/`
+3. Restart KOReader. Recording starts by itself.
+4. Open **Tools → Battery log → Open Battery log**. To open it from inside a book, assign the **Battery log**
+   action to a gesture.
 
-Then read as usual. The first estimates come after about a day, and tips after about a week.
+Now read as usual. Expect the first estimates after about a day and the first tips after about a week.
 
 <img src="screenshots/first-day.png" width="260" alt="Just installed: recording since today, nothing measured yet">
 
-Used with KOReader v2026.07.1 on a Kindle Paperwhite and a Kobo Libra Colour. Other devices are
-untested; a reading a device doesn't offer is left empty.
+I use it with KOReader v2026.07.1 on a Kindle Paperwhite and a Kobo Libra Colour. I haven't tried other
+devices. If yours doesn't report something, such as battery temperature, the plugin leaves it blank.
 
-**To update,** delete the old `batterylog.koplugin` folder, copy the new one and restart KOReader. Your
-records are kept elsewhere, so they stay.
+**To update,** delete the old `batterylog.koplugin` folder, copy in the new one and restart KOReader. You keep
+your records; they are stored elsewhere.
 
-**To remove it,** delete that folder. To delete the records too, first use *Delete all recorded data* in the
-plugin's menu, or delete `koreader/settings/batterylog.sqlite3` afterwards.
+**To uninstall,** delete the folder. Your records stay behind in `koreader/settings/batterylog.sqlite3`; delete
+that file too if you don't want them.
 
-## What you can use it for
+## What it can tell you
 
 ### "Will it last my trip?"
 
-**Overview** gives the hours of reading left, and the days left at your usual use, sleep included. It
-also shows what an hour of reading and an hour asleep take, from the first ten minutes on; until that is
-reliable it is marked as rough. The page always looks the same: only the line under the battery changes,
-to say whether something needs attention.
+**Overview** shows how many hours of reading you have left, and how many days at your usual pace, sleep
+included. Below that is what an hour of reading costs, and an hour of sleep. Those two figures appear after ten
+minutes, marked as rough until there is enough data to trust them.
 
 ### "It lost a lot overnight. Why?"
 
-If the battery dropped far more than usual during a sleep in the last 7 days, the line under the
-battery in **Overview** says so. Tap it to see that night and, when it can tell, the likely cause. Here Wi-Fi
-kept working all night: 16% gone instead of about 1%. **Asleep** lists the last year's sleeps, newest or
-most lost first.
+When a sleep in the past week cost far more than usual, **Overview** says so under the battery level. Tap the
+warning to see that sleep and, if the plugin can tell, the likely cause. Here Wi-Fi stayed busy all night, and
+the battery lost 16% instead of about 1%.
+
+**Asleep** lists every sleep of the past year. Sort it by date or by how much each one cost.
 
 <p>
 <img src="screenshots/bad-night.png" width="260" alt="Lost 16% in 8.8 h, usually about 1%. Wi-Fi was busy, the likely cause">
 <img src="screenshots/asleep.png" width="260" alt="Every sleep, with what it lost">
 </p>
 
-### "Is a brighter light worth it? Does Wi-Fi matter?"
+### "How much does the light cost? And Wi-Fi?"
 
-**Causes** shows the battery used per hour at each light level, or with and without Wi-Fi. Tap a bar to split it by the
-other one, so that you compare like with like: on the right, Wi-Fi on and off at the same light.
-Below the bars it says what each adds, and what to do about it.
+**Causes** shows the battery used per hour at each light level, or with Wi-Fi on and off. A fair comparison
+changes one thing at a time, so tap a bar to split it by the other: the picture on the right compares Wi-Fi on
+and off at the same light level. Below the bars, the plugin says what each one adds and what you can do about it.
 
 <p>
 <img src="screenshots/light.png" width="260" alt="Battery used per hour by light: 2.3% with the light off, 6.2% at 76-100%">
@@ -77,8 +78,9 @@ Below the bars it says what each adds, and what to do about it.
 
 ### "Where did today's battery go?"
 
-**Days** shows a week at a time, in use and asleep, with the weeks before it below. Tap a day for its
-timeline, or a week to go to it. In **Level**, tap the chart for the exact time and level.
+**Days** shows a week at a time and splits each day into use and sleep. Tap a day for its timeline. Earlier weeks
+are listed below; tap one to open it. **Level** draws the battery level itself; tap the line for the exact time
+and percentage.
 
 <p>
 <img src="screenshots/days.png" width="260" alt="Battery used each day, split into in use and asleep">
@@ -88,16 +90,17 @@ timeline, or a week to go to it. In **Level**, tap the chart for the exact time 
 
 ### "Did that update make it worse?"
 
-Wait a week, then open **Advanced → Compare periods**: the last 7 or 30 days against the ones
-before. It says when a difference is too small to mean anything. Here reading didn't change, but
-sleep got worse, because of that one night.
+Wait a week, then open **Advanced → Compare periods**. It sets the last 7 or 30 days against the ones before, and
+says when a difference is too small to mean anything. In this example reading costs the same as before. Sleep
+costs more, because of that one bad night.
 
 <img src="screenshots/compare.png" width="260" alt="Reading: no clear change. Asleep: more than before">
 
 ### "Is my battery wearing out?"
 
-**Advanced → Charge cycles** shows how long each charge lasted, and how long a full one would. Take
-a downward trend as a hint: reading more, or with a brighter light, shortens it too.
+**Advanced → Charge cycles** shows how long each charge lasted, and how long a full one would have. If the
+numbers fall over the months, your battery may be aging. You may also just be reading more, or with a brighter
+light.
 
 <p>
 <img src="screenshots/cycles.png" width="260" alt="Charge cycles, each with how long a full charge would last">
@@ -106,18 +109,17 @@ a downward trend as a hint: reading more, or with a brighter light, shortens it 
 
 ### "I have my own question"
 
-**Advanced → Explore** groups the records by one or two things (light, warmth, Wi-Fi, book format,
-page turns, night mode, hour, weekday and more) and holds others constant. Tap a bar to hold its
-value. An outlined bar has too little data to trust.
+**Advanced → Explore** lets you ask it. Group your records by one or two things, such as light, Wi-Fi, book
+format or hour of the day, and hold others constant.
 
-For example, to see whether PDFs use more than EPUBs, group by book format and hold *Screen in use*
-at reading, and the same light and Wi-Fi.
+Do PDFs use more battery than EPUBs? Group by book format. Then hold *Screen in use* at reading, and hold the
+light and Wi-Fi at one value each. If a bar is only an outline, it has too little data to trust.
 
 <img src="screenshots/explore.png" width="260" alt="Explore: drain by light and Wi-Fi together, with error margins">
 
-For anything else, **Advanced → Save data for a computer** writes three CSV files to
-`koreader/batterylog/`. Start with `intervals.csv`: one row per stretch of time, with what the
-device was doing and how much the battery dropped.
+To work on a computer instead, choose **Advanced → Save data for a computer**. It writes three CSV files to
+`koreader/batterylog/`. Start with `intervals.csv`: each row is a stretch of time, what the device was doing, and
+how far the battery fell.
 
 ## Settings
 
@@ -125,63 +127,65 @@ In **Tools → Battery log**:
 
 | Setting | Default | |
 |---|---|---|
-| Keep recording | on | Turning it off keeps what was recorded |
-| Record background processes | on | Needed to name the likely cause of a bad night; also the heaviest step |
-| Record book titles | off | Lets Explore compare books |
-| Check the battery every | 2 min | While in use only |
+| Keep recording | on | If you turn it off, you keep what is already recorded |
+| Record background processes | on | Needed to find the cause of a bad night, but the most work for the device |
+| Record book titles | off | Lets you compare books in Explore |
+| Check the battery every | 2 min | Only while you use the device |
 | Delete all recorded data | | Asks first |
 
-## What it costs
+## Does it drain the battery itself?
 
-It takes a reading when something changes (sleep, wake, charger, light, Wi-Fi, book), and on a touch
-or button press if the last one is over 2 minutes old. While the device sleeps it does nothing. The
-cost is expected to be far below what reading itself uses, but it has not been measured on a device
-yet. The records take a few MB a year, in `koreader/settings/batterylog.sqlite3`.
+It should use far less than reading does, but I haven't measured it on a device yet.
 
-## Limits
+It takes a reading when something changes: the device sleeps or wakes, you open a book, plug in the charger, or
+change the light or Wi-Fi. It also takes one when you touch the screen or press a button, if the last is more
+than 2 minutes old. While the device sleeps, the plugin does nothing.
 
-- Outside KOReader it only knows the total drop, not which app caused it.
-- It can't measure the battery use of a single process, only its processor time. A likely cause is
-  an inference, not a measurement.
-- Many devices report the battery in whole percents, so short stretches say little. Advanced shows
-  the margin of error as ±.
-- Time while charging, while recording was off, or around a crash is left out of the averages.
-- Bluetooth can't be read on every device. It then shows as `?`.
+The records grow by a few MB a year.
+
+## What it can't tell you
+
+- **Which app drained the battery outside KOReader.** It sees only the total.
+- **How much battery one process used.** It knows how long each process kept the processor busy, and infers the
+  likely cause from that.
+- **Much about short stretches.** Many devices report the battery in whole percents, so a few minutes of reading
+  may show no change at all. The Advanced pages give the margin of error as ±.
+- **Whether Bluetooth was on,** on some devices. Explore then says *Bluetooth not known*.
+
+Averages leave out time spent charging, time when recording was off, and time around a crash.
 
 ## Something wrong?
 
-[Open an issue](../../issues) with your device, the KOReader version, and any lines with `batterylog` in
-`koreader/crash.log`. Reports from devices other than the two above are welcome, also when everything works.
+[Open an issue](../../issues). Say which device and KOReader version you have, and include any lines that mention
+`batterylog` in `koreader/crash.log`. If it works on a device I haven't tried, I'd like to hear that too.
 
 ## For developers
 
-[docs/design.md](docs/design.md) explains what is recorded, how the numbers are made, and why.
-`tools/check.sh` runs the tests; it needs LuaJIT and SQLite, not KOReader.
+Changes are welcome. Two rules: no repeating timers, and never let color be the only way to tell two things apart.
 
-| File | |
+[docs/design.md](docs/design.md) explains what the plugin records, how it calculates its numbers, and why.
+`tools/check.sh` runs the tests; you need LuaJIT and SQLite, but not KOReader.
+
+| File | What it does |
 |---|---|
-| `main.lua` | KOReader events, menu |
-| `bl_collector.lua`, `bl_recorder.lua` | Read the device; decide when to take a sample |
-| `bl_store.lua` | SQLite tables, and the `intervals` view everything else reads |
-| `bl_analysis.lua` | All the numbers |
-| `bl_dashboard.lua`, `bl_advanced.lua` | The pages |
-| `bl_page.lua`, `bl_draw.lua`, `bl_text.lua` | Layout, drawing, wording |
-| `fonts/`, `icons/` | Loaded from here, so the pages look the same on every device |
-
-Changes are welcome. Please keep it free of repeating timers, and never let color be the only way to tell two things
-apart.
+| `main.lua` | Handles KOReader's events and the menu |
+| `bl_collector.lua`, `bl_recorder.lua` | Read the device, and decide when to |
+| `bl_store.lua` | Keeps the records in SQLite, and defines the `intervals` view |
+| `bl_analysis.lua` | Calculates all the numbers |
+| `bl_dashboard.lua`, `bl_advanced.lua` | Build the pages |
+| `bl_page.lua`, `bl_draw.lua`, `bl_text.lua` | Lay out, draw and word them |
+| `fonts/`, `icons/` | Make the pages look the same on every device |
 
 ## Credits
 
-**The UI is heavily inspired by [Kobalt](https://github.com/nicoverbruggen/kobalt)**, Nico Verbruggen's
-e-book reader for e-ink: its serif figures, spaced capitals, shaded bands, and black for what is selected.
-Thank you! None of Kobalt's code is used, and its author isn't involved in this plugin.
+**The UI is heavily inspired by [Kobalt](https://github.com/nicoverbruggen/kobalt)**, Nico Verbruggen's e-book
+reader for e-ink. The serif figures, spaced capitals, shaded bands and black selections all follow its example.
+Thank you! The plugin uses none of Kobalt's code, and its author isn't involved.
 
-- Fonts: [Instrument Serif](https://github.com/Instrument/instrument-serif) and
-  [IBM Plex](https://github.com/IBM/plex), under the SIL Open Font License.
-- Icons: [Phosphor](https://phosphoricons.com) (MIT), except `battery.svg`.
-- [KOReader](https://github.com/koreader/koreader), which it runs in.
+The fonts are [Instrument Serif](https://github.com/Instrument/instrument-serif) and
+[IBM Plex](https://github.com/IBM/plex) (SIL Open Font License). The icons are from
+[Phosphor](https://phosphoricons.com) (MIT), except `battery.svg`.
 
 ## License
 
-[GNU AGPL v3](LICENSE), like KOReader. The licenses of the fonts and icons are in `fonts/` and `icons/`.
+[GNU AGPL v3](LICENSE), like KOReader. The fonts and icons keep their own licenses, in `fonts/` and `icons/`.
