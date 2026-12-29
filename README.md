@@ -14,7 +14,8 @@ wrong.
 *The screenshots show the real plugin in KOReader's emulator, with invented data.*
 
 - **It never wakes your device.** It records only while the device is already awake.
-- **Your data stays on the device.** It leaves out book titles unless you ask for them.
+- **Your data stays on the device.** The plugin sends nothing anywhere. It leaves out book titles unless you ask
+  for them.
 - **It doesn't guess early.** Until it has enough data, it says so.
 - **It is made for e-ink.** The figures are large, nothing moves, and every page is one or two taps away. It
   works in black and white; color is a bonus.
@@ -24,28 +25,36 @@ The UI is heavily inspired by [Kobalt](https://github.com/nicoverbruggen/kobalt)
 ## Install
 
 1. Download `batterylog.koplugin.zip` from the [latest release](../../releases/latest) and unzip it.
-2. Copy the `batterylog.koplugin` folder to your device:
-   - Kindle: `/mnt/us/koreader/plugins/`
-   - Kobo: `/mnt/onboard/.adds/koreader/plugins/`
+2. Connect your device over USB and copy the `batterylog.koplugin` folder to:
+   - Kindle: `koreader/plugins/`
+   - Kobo: `.adds/koreader/plugins/` (your computer may hide the `.adds` folder)
 3. Restart KOReader. Recording starts by itself.
-4. Open **Tools → Battery log → Open Battery log**. To open it from inside a book, assign the **Battery log**
-   action to a gesture.
+4. Open **Tools → Battery log → Open Battery log**, in the library or in a book. For a shortcut, assign the
+   **Battery log** action to a gesture.
 
-Your other gestures keep working while Battery log is open. A tap goes to a button or chart first; a gesture gets it
-only where there is nothing to tap. If a gesture moves you in the book or closes it, Battery log closes too.
+Swipe left or right to turn pages, and down to go back. Your own gestures keep working while Battery log is open.
+If you tap a button or chart, Battery log uses the tap; anywhere else, your tap gestures work. If a gesture moves
+you in the book or closes it, Battery log closes too.
 
 Now read as usual. Expect the first estimates after about a day and the first tips after about a week.
 
 <img src="screenshots/first-day.png" width="260" alt="Just installed: recording since today, nothing measured yet">
 
-I use it with KOReader v2026.07.1 on a Kindle Paperwhite and a Kobo Libra Colour. I haven't tried other
-devices. If yours doesn't report something, such as battery temperature, the plugin leaves it blank.
+I use it with KOReader v2026.07.1 on a Kindle Paperwhite and a Kobo Libra Colour. I haven't tried other devices or
+versions. If your device doesn't report something, such as battery temperature, the plugin leaves it blank.
+
+- **KOReader:** use v2023.04 or later. Recording doesn't work in some older versions.
+- **Touch screen:** you need one. With keys alone you can't get past the first page.
+- **Language:** English only.
+- **Android and PocketBook:** time you spend in other apps is recorded as sleep, because KOReader can't tell the two
+  apart there. Take the figures for sleep with care.
 
 **To update,** delete the old `batterylog.koplugin` folder, copy in the new one and restart KOReader. You keep
 your records; they are stored elsewhere.
 
-**To uninstall,** delete the folder. Your records stay behind in `koreader/settings/batterylog.sqlite3`; delete
-that file too if you don't want them.
+**To uninstall,** delete the folder. Your records stay in `koreader/settings/batterylog.sqlite3`, and files you
+saved for a computer in `koreader/batterylog/`. Delete those too if you don't want them. A few settings stay in
+KOReader's own settings file and do no harm.
 
 ## What it can tell you
 
@@ -62,7 +71,8 @@ When a sleep in the past week cost far more than usual, **Overview** says so und
 warning to see that sleep and, if the plugin can tell, the likely cause. Here Wi-Fi stayed busy all night, and
 the battery lost 16% instead of about 1%. Once you have opened that sleep, the warning goes away.
 
-**Asleep** lists every sleep of the past year. Sort it by date or by how much each one cost.
+**Asleep** lists the past year's sleeps of an hour or more, except while charging. Sort it by date or by how much
+each one cost.
 
 <p>
 <img src="screenshots/bad-night.png" width="260" alt="Lost 16% in 8.8 h, usually about 1%. Wi-Fi was busy, the likely cause">
@@ -83,7 +93,8 @@ split it by the other: the picture on the right compares Wi-Fi on and off at the
 ### "Where did today's battery go?"
 
 **Days** shows a week at a time and splits each day into use and sleep. Tap a day for its timeline. Earlier weeks
-are shown below; tap one to open it. **Level** draws the battery level itself. A line marks the latest reading; tap
+are shown below; tap one to open it. The averages a day leave out today and the day recording began, which aren't
+full days. **Level** draws the battery level itself. A line marks the latest reading; tap
 elsewhere on the chart to move it, and the text below gives the time, the level and what the device was doing. It
 also shows when you plugged the device in and unplugged it.
 
@@ -134,6 +145,9 @@ To work on a computer instead, choose **Advanced → Save data for a computer**.
 `koreader/batterylog/`. Start with `intervals.csv`: each row is a stretch of time, what the device was doing, and
 how far the battery fell.
 
+**Before you share these files,** know what is in them: when you used your device and when it slept, its model, the
+processes that ran, and book titles if you ever recorded them.
+
 ## Settings
 
 In **Tools → Battery log**:
@@ -142,7 +156,7 @@ In **Tools → Battery log**:
 |---|---|---|
 | Keep recording | on | If you turn it off, you keep what is already recorded |
 | Record background processes | on | Needed to find the cause of a bad night, but the most work for the device |
-| Record book titles | off | Lets you compare books in Explore |
+| Record book titles | off | Lets you compare books in Explore. Turning it off keeps the titles already recorded; only *Delete all recorded data* removes them |
 | Check the battery every | 2 min | Only while you use the device |
 | Delete all recorded data | | Asks first. You can't undo it |
 
@@ -154,7 +168,7 @@ It takes a reading when something changes: the device sleeps or wakes, you open 
 change the light or Wi-Fi. It also takes one when you touch the screen or press a button, if the last is more
 than 2 minutes old. While the device sleeps, the plugin does nothing.
 
-The records grow by a few MB a year.
+The records grow by roughly 5 to 15 MB a year, depending on how much you read.
 
 ## What it can't tell you
 
@@ -170,7 +184,8 @@ Averages leave out time spent charging, time when recording was off, and time ar
 ## Something wrong?
 
 [Open an issue](../../issues). Say which device and KOReader version you have, and include any lines that mention
-`batterylog` in `koreader/crash.log`. If it works on a device I haven't tried, I'd like to hear that too.
+`batterylog` in `koreader/crash.log`. Issues are public: look through anything you attach first. If it works on a
+device I haven't tried, I'd like to hear that too.
 
 ## For developers
 
@@ -187,6 +202,7 @@ Changes are welcome. Two rules: no repeating timers, and never let color be the 
 | `bl_analysis.lua` | Calculates all the numbers |
 | `bl_dashboard.lua`, `bl_advanced.lua` | Build the pages |
 | `bl_page.lua`, `bl_draw.lua`, `bl_text.lua` | Lay out, draw and word them |
+| `bl_gettext.lua` | Keeps the text in English |
 | `fonts/`, `icons/` | Make the pages look the same on every device |
 
 ## Credits
@@ -197,7 +213,7 @@ Thank you! The plugin uses none of Kobalt's code, and its author isn't involved.
 
 The fonts are [Instrument Serif](https://github.com/Instrument/instrument-serif) and
 [IBM Plex](https://github.com/IBM/plex) (SIL Open Font License). The icons are from
-[Phosphor](https://phosphoricons.com) (MIT), except `battery.svg`.
+[Phosphor](https://phosphoricons.com) (MIT); `battery.svg` is adapted from theirs.
 
 ## License
 

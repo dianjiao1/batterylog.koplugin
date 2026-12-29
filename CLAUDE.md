@@ -9,13 +9,17 @@ luajit tests/run.lua recorder   # only the tests with "recorder" in their name
 tools/build-zip.sh              # dist/batterylog.koplugin.zip, from the last commit
 ```
 
-The tests use stand-ins for KOReader's modules. They don't cover `main.lua` (events and menu) or `bl_draw.lua`,
-and can't show how a page looks: check that in KOReader's emulator or on a device.
+The tests use stand-ins for KOReader's modules. They don't cover `bl_draw.lua`, and can't show how a page looks:
+check that in KOReader's emulator or on a device.
 
 ## Rules
 
 - **Never add a repeating timer.** It would wake the device or keep it from standing by.
 - A fault in the plugin must never get in the way of reading: record through `record()` in `main.lua`.
+- KOReader catches nothing that fails after a tap. `Page` guards its own handlers; wrap any other callback that reads
+  the database in `guard()` from `bl_page.lua`.
+- To change a table, raise `VERSION` in `bl_store.lua` and bring older files up to date in `Store:prepare`.
+- Take `_` from `bl_gettext`, not from KOReader's `gettext`.
 - The pages and the export read the `intervals` SQL view (`bl_store.lua`), not the samples themselves.
 - No page may slow down as the records pile up, and a test checks this. Give every new page or query a period, a
   year at most.
@@ -29,5 +33,5 @@ and can't show how a page looks: check that in KOReader's emulator or on a devic
 
 ## Releasing
 
-Set the version in `_meta.lua`, commit, then push a tag with the same version (`v0.5.1`). A GitHub workflow runs
+Set the version in `_meta.lua`, commit, then push a tag with the same version (`v0.6.0`). A GitHub workflow runs
 the tests and attaches the zip to a release.

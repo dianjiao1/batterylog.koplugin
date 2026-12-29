@@ -36,8 +36,9 @@ touch or button press, if the last is over 2 minutes old.
 It has no repeating timer, so it never wakes the device or keeps it from standing by. Its only timer runs once, 3
 seconds after you wake the device, because the light and Wi-Fi take a moment to come back.
 
-A sample reads about a dozen small files. The plugin writes its rows ten at a time, and whenever the device goes
-to sleep. It never turns on Wi-Fi or anything else. I haven't measured its cost on a device yet.
+A sample reads about a dozen small files. The plugin writes its rows ten at a time. It also writes them when the
+device goes to sleep, you plug it in or unplug it, a book closes, and KOReader saves its settings or exits. It
+never turns on Wi-Fi or anything else. I haven't measured its cost on a device yet.
 
 ## How it calculates the numbers
 
@@ -48,13 +49,21 @@ stretches a number is built from, the larger the error. *Advanced* shows it as Â
 too early to tell when a number covers less than an hour, or when its error exceeds both 0.3 % an hour and a quarter
 of the number itself. *Used per hour* in *Overview* is the exception: it appears after 10 minutes, marked as rough.
 
+**Two readings of one battery.** Where there is a fuel gauge, the plugin uses its finer number instead of the
+percentage. The two change a sample or so apart, so it never counts a step of both. It goes by the percentage if the
+gauge disagrees with it by more than 1.5%, or doesn't move in small steps.
+
 **What light and Wi-Fi add.** The plugin compares like with like over the last 60 days: bright and dim reading with
 Wi-Fi in the same state, then Wi-Fi on and off at the same light. It needs about 2 hours of reading on each side.
 This is the sentence at the top of *Causes*. The bars below it are plain averages, so the two can differ.
 
 **Unusual sleeps.** A sleep is unusual if it cost more than 2.5 times what yours usually do, and at least 3% more.
 The plugin needs 5 sleeps of 3 hours or longer to know what is usual. It blames Wi-Fi when Wi-Fi's processes
-account for at least half of that night's extra processor time.
+used at least 3 times their usual processor time, at least 5 seconds an hour more, and at least half of that night's
+extra.
+
+**A day.** *Used a day* and *In use a day* cover full days only. Today and the day recording began would pull them
+down.
 
 **Time it can't see.** The database marks three kinds:
 
@@ -64,17 +73,43 @@ account for at least half of that night's extra processor time.
 | `off` | *Keep recording* was off | Left out |
 | `unknown` | After a crash, a flat battery or USB storage mode | Left out |
 
+**A wrong clock.** A flat battery can set the clock to 1970. Sleep and use are timed by uptime, which doesn't
+change with the clock, and a charge cycle's length is the sum of those times. A stretch of more than a year (14 days
+for use) is taken for a clock error and left out.
+
+**Light and Wi-Fi asleep.** During sleep the plugin records the light as off, and on a Kobo Wi-Fi too. KOReader
+switches them off just after the sample is taken.
+
+**Android and PocketBook.** There, KOReader tells plugins that the device sleeps whenever another app comes to the
+front. The plugin can't tell the two apart, so both count as asleep.
+
 **Silent changes.** If the device's own software switches Wi-Fi without telling KOReader, the plugin notices at the
 next sample.
 
 **Bluetooth.** The plugin asks the Kindle's Bluetooth service or reads the kernel's radio switches. Neither has been
 checked on a device.
 
+## The database
+
+`koreader/settings/batterylog.sqlite3` holds the samples and the processes. The `intervals` view pairs up the samples,
+and `cycles` keeps the charge cycles that are over, so they needn't be worked out again.
+
+**The file says which version its tables have** (`PRAGMA user_version`, now 1). To change a table, raise `VERSION`
+in `bl_store.lua` and bring older files up to date in `Store:prepare`. The view needs no version: the plugin
+replaces it whenever its text has changed.
+
+**A damaged file is set aside.** SQLite can't write to it again, so recording would stop for good. The plugin
+renames it to `batterylog.sqlite3.damaged`, starts a new one, and tells you when you next open Battery log.
+*Delete all recorded data* deletes both.
+
+**An error after a tap is caught** (`guard` in `bl_page.lua`). KOReader doesn't catch those itself and would stop.
+You see a message, and the page stays as it was.
+
 ## The pages
 
 The UI is heavily inspired by [Kobalt](https://github.com/nicoverbruggen/kobalt) by Nico Verbruggen: serif figures,
 spaced capitals, shaded bands, and black for whatever is selected. Black, gray and hatching carry the meaning, so
-nothing is lost without color. The plugin brings its own fonts and icons.
+nothing is lost without color. Dots mark time outside KOReader. The plugin brings its own fonts and icons.
 
 **Overview never changes shape.** Every part keeps its place and size, and shows a dash until it has a value. In an
 earlier version parts came and went, which was confusing. Now only the line under the battery changes.
@@ -82,8 +117,8 @@ earlier version parts came and went, which was confusing. Now only the line unde
 ***Used per hour* covers the period you choose, *Reading left* doesn't.** The estimate always uses the last 14 days,
 or 60 if those say too little, so looking at another period never changes it. *Causes* keeps a period of its own.
 
-**A warning goes away once you have opened it.** Overview keeps the end time of the last unusual sleep you opened, and
-warns only about newer ones. *Asleep* still marks them all.
+**A warning goes away once you have opened it.** Overview keeps the end time of the last unusual sleep you opened,
+and warns only about newer ones. *Asleep* still marks them all.
 
 **Looks tell you what a tap does,** so no page has to say "tap here":
 
@@ -95,9 +130,9 @@ warns only about newer ones. *Asleep* still marks them all.
 | A single box | Does what it says, at once |
 | A line with a ring on the *Level* chart | Moves the line to where you tapped |
 
-The lists are KOReader's own dialog in the look of the pages, so scrolling and page-turn keys come with it. The black
-row and the square corners have no option and reach inside the dialog. If a KOReader update breaks that, the list
-still opens, with a tick for the current choice.
+The lists are KOReader's own dialog in the look of the pages, so scrolling and page-turn keys come with it. The
+black row and the square corners have no option and reach inside the dialog. If a KOReader update breaks that, the
+list still opens, with a tick for the current choice.
 
 The line starts at the latest reading, so you see it before you tap. You can't drag it: e-ink is too slow to follow
 a finger, and a tap does the same.
@@ -113,14 +148,15 @@ that would overlap each other or the line are left out, the oldest first. *Year*
 beginning in *Level* and *Days*, and *Charge cycles* and the export include everything.
 
 **Gestures are passed on.** KOReader gives gestures only to the window on top, so the page hands those it doesn't
-use to the book or file browser below (`Page:pass`). It passes them only to the Gestures plugin and Live Light, not
-to KOReader's own page turns and menus. A swipe goes to the gestures first, as in a book, and then turns the page. A
-tap goes to the page first. Actions come back to the page, which hands them on through `active_widgets`. When the
-book moves or closes, the page closes, or you wouldn't see what the gesture did.
+use to the book or file browser below (`Page:pass`). It passes them only to the Gestures plugin and Live Light
+(another plugin, which sets the light with slides along the edges), not to KOReader's own page turns and menus. A
+swipe goes to the gestures first, as in a book, and then turns the page. A tap goes to the page first. Actions
+come back to the page, which hands them on through `active_widgets`. When the book moves or closes, the page
+closes, or you wouldn't see what the gesture did.
 
-**A page with color is refreshed like a book page with a picture** (`partial`, with the dither hint). That brings out
-the colors on a Kobo and flashes only as often as KOReader's setting for full refreshes says. Everything else uses
-`ui`, which doesn't flash.
+**A page with color is refreshed like a book page with a picture** (`partial`, with the dither hint). That brings
+out the colors on a Kobo and flashes only as often as KOReader's setting for full refreshes says. Everything else
+uses `ui`, which doesn't flash.
 
 **SimpleUI needs three things.** Without them, closing Battery log leaves you in the bare library instead of on
 [SimpleUI](https://github.com/doctorhetfield-cmd/simpleui.koplugin)'s home screen:
@@ -128,14 +164,14 @@ the colors on a Kobo and flashes only as often as KOReader's setting for full re
 1. A `name` on the page. SimpleUI closes its home screen for sleep, and restores it only after a page with a name
    or a title bar.
 2. `_sui_keep_homescreen`. Otherwise SimpleUI closes the home screen when a named page opens.
-3. A short delay after you tap X. The main menu's button lies right below, so a second tap would open the menu, and
-   SimpleUI doesn't restore the home screen while a menu is open.
+3. Closing on the next tick after you tap X. The main menu's button lies right below, so a second tap would open
+   the menu, and SimpleUI doesn't restore the home screen while a menu is open.
 
 ## The exported files
 
 **Advanced â†’ Save data for a computer** writes three files to `koreader/batterylog/`: `intervals.csv`,
-`samples.csv` and `processes.csv`. Start with `intervals.csv`. Each row is a stretch of time, with the device's state
-and how far the battery fell.
+`samples.csv` and `processes.csv`. Start with `intervals.csv`. Each row is a stretch of time, with the device's
+state and how far the battery fell.
 
 This Python example calculates drain by brightness and Wi-Fi:
 
@@ -150,10 +186,15 @@ print(g.drop_pct / g.secs * 3600)   # % an hour
 
 The plugin keeps the records themselves in `koreader/settings/batterylog.sqlite3`.
 
+## Language
+
+The plugin is in English only. `bl_gettext.lua` stands in for KOReader's gettext, which would translate the few
+words KOReader happens to use too and mix two languages on a page. The text is still marked with `_()`.
+
 ## Tests
 
 `luajit tests/run.lua` runs the real plugin files on your computer, with stand-ins for KOReader's modules. The
 records are invented to cause trouble: clocks that jump, crashes, time zones, a database from an older version, four
 years of use.
 
-The tests can't show you how a page looks. They also skip `main.lua` (events and menu) and `bl_draw.lua` (drawing).
+The tests can't show you how a page looks, and they skip `bl_draw.lua` (drawing).
