@@ -28,9 +28,9 @@ Dashboard.PERIODS = {
 
 function Dashboard.since(days) return os.time() - days * DAY end
 
-function Dashboard.periodLabel(days)
+function Dashboard.periodLabel(days, short)
     for __, p in ipairs(Dashboard.PERIODS) do
-        if p.days == days then return p.label end
+        if p.days == days then return short and p.short or p.label end
     end
 end
 
@@ -143,16 +143,24 @@ end
 
 -- legend entries for the states that occur; without the strip only charging is marked
 local function stateLegend(timeline, strip)
-    local seen, items = {}, {}
-    for __, r in ipairs(timeline) do seen[r.state] = true end
+    local seen, items, blank = {}, {}, 0
+    for __, r in ipairs(timeline) do
+        seen[r.state] = true
+        if r.state == "off" or r.state == "unknown" then blank = blank + r.end_ts - r.start_ts end
+    end
     for __, state in ipairs({ "awake", "sleep", "charging", "closed" }) do
         if seen[state] and (strip or state == "charging") then items[#items + 1] = { style = state, label = Text.state(state) } end
     end
-    if seen.off or seen.unknown then items[#items + 1] = { label = _("Blank: not known") } end
+    -- only if there is enough of it to see
+    local span = #timeline > 0 and timeline[#timeline].end_ts - timeline[1].start_ts or 0
+    if blank > span / 100 then items[#items + 1] = { label = _("Blank: not known") } end
     return Block.legend(items)
 end
 
-local function describe(timeline, ts)
+-- The moment the marker is at, in words, and how fast it went then if that can
+-- be said. now: it's the latest reading.
+local function describe(timeline, ts, now)
+    local when = now and _("Now") or Text.day(ts) .. " " .. Text.time(ts)
     local level
     for __, r in ipairs(timeline) do
         if ts >= r.start_ts and ts <= r.end_ts then
@@ -160,16 +168,19 @@ local function describe(timeline, ts)
             level = r.batt_start + (r.batt_end - r.batt_start) * share
         end
     end
-    if not level then return T(_("%1: nothing recorded"), Text.day(ts) .. " " .. Text.time(ts)) end
-    for __, s in ipairs(Analysis.stretches(timeline)) do
+    if not level then return T(_("%1: nothing recorded"), when) end
+    local stretches = Analysis.stretches(timeline)
+    for i = #stretches, 1, -1 do -- where two meet, the later one
+        local s = stretches[i]
+        if now and s.state == "unknown" then break end
         if ts >= s.start_ts and ts <= s.end_ts then
-            local text = T(_("%1: %2"), Text.day(ts) .. " " .. Text.time(ts), Text.percent(level)) .. "\n"
-                .. Text.state(s.state) .. " " .. Text.time(s.start_ts) .. " – " .. Text.time(s.end_ts) .. ", "
-                .. Text.used(s)
-            if s.solid and s.state ~= "charging" then text = text .. " (" .. Text.perHour(s.rate) .. ")" end
-            return text
+            local span = now and T(_("since %1"), Text.time(s.start_ts))
+                or Text.time(s.start_ts) .. " – " .. Text.time(s.end_ts)
+            return T(_("%1: %2"), when, Text.percent(level)) .. ", " .. Text.state(s.state):lower() .. " " .. span
+                .. ", " .. Text.used(s), s.solid and s.state ~= "charging" and Text.perHour(s.rate) or nil
         end
     end
+    return T(_("%1: %2"), when, Text.percent(level))
 end
 
 -- what is said about a charge, below its chart
@@ -180,7 +191,7 @@ local function chargeNews(cycle, charge)
     if cycle.full_days then
         text = text .. " " .. T(_("At this pace, a full charge lasts %1."), Text.duration(cycle.full_days * DAY))
     end
-    return text .. "\n" .. _("Tap the chart for details.")
+    return text
 end
 
 -- when the cable went in and out, for the chart; in words if it shows one charge
@@ -254,15 +265,20 @@ function Dashboard:levelPage()
         local older = more and move(1) or nil
         local newer = back > 0 and move(-1) or nil
         local strip = to - from <= 2 * DAY
-        local hint = _("Tap the chart for details.")
+        -- the marker is there from the start, at the latest reading, to show there is one
+        local last = timeline[#timeline]
+        local latest = last and math.max(from, math.min(to, last.end_ts))
+        local said, rate
+        if last then said, rate = describe(timeline, selected or latest, not selected and back == 0) end
+        local hint = selected and rate or " "
         local title
         if by_charge then
             title = not cycle and _("Since the last charge")
                 or back == 0 and T(_("Since %1"), Text.date(cycle.start_ts))
                 or Text.date(cycle.start_ts) .. " – " .. Text.date(cycle.end_ts)
             if cycle then hint = chargeNews(cycle, charge) end
-        elseif first and first > from + (to - from) / 50 then
-            hint = hint .. " " .. T(_("Recording began %1."), Text.date(first))
+        elseif not selected and first and first > from + (to - from) / 50 then
+            hint = T(_("Recording began %1."), Text.date(first))
         end
         local blocks = { self.periodButtons(days, function(value, page)
             days, back, prefs.level_days = value, 0, value
@@ -273,18 +289,17 @@ function Dashboard:levelPage()
                 text = title or back == 0 and self.periodLabel(days)
                     or days == YEAR and Text.month(from) .. " – " .. Text.month(to)
                     or Text.date(from) .. " – " .. Text.date(to) } }
-        local chart = Block.level{ timeline = timeline, from = from, to = to, selected = selected, strip = strip,
+        local chart = Block.level{ timeline = timeline, from = from, to = to, strip = strip,
+            selected = selected or latest,
             now = back == 0, marks = marks,
-            on_tap = function(ts, page)
-                selected = ts
+            on_tap = last and function(ts, page)
+                selected = ts < latest and ts or nil
                 page:rebuild(true)
             end }
         local wide = isWide()
         if not wide then add(blocks, chart) end
         add(blocks, stateLegend(timeline, strip),
-            Block.text(selected and describe(timeline, selected)
-                or #timeline == 0 and _("Nothing was recorded in this time.")
-                or hint, { lines = 2, face = "small", rule = true }))
+            Block.statement{ { said or _("Nothing was recorded in this time."), "normal" }, { hint } })
         local cells = spentCells(totals)
         if cells then add(blocks, Block.cells(cells, { size = "compact", last = true })) end
         return { title = _("Battery level"), blocks = blocks, side = wide and { chart } or nil, back = older, forward = newer }
@@ -409,10 +424,11 @@ function Dashboard:daysPage()
                 local g = d.day and d.day[mode]
                 if g and now.most > 0 then parts[#parts + 1] = { math.max(0, g.drop) / now.most, mode } end
             end
-            items[i] = { label = d.ts == Text.dayStart(os.time()) and _("Today") or os.date("%a", d.ts), parts = parts, empty = not d.day,
-                         current = d.ts == Text.dayStart(os.time()),
+            items[i] = { label = d.ts == Text.dayStart(os.time()) and _("Today") or os.date("%a", d.ts),
+                         short = os.date("%a", d.ts), parts = parts, empty = not d.day,
                          value = d.day and Text.percent(d.day.drop),
                          sub = d.day and Text.duration(d.day.awake and d.day.awake.secs or 0) or nil,
+                         sub_style = "awake", opens = d.day and true or nil,
                          tap = d.day and function() self:dayPage(d.ts) end or nil }
         end
         for __, mode in ipairs(Analysis.MODES) do
@@ -472,12 +488,20 @@ local function sleepVerdict(s)
     if s.usual then return _("normal") end
 end
 
+-- true for a sleep newer than the last unusual one that was opened
+function Dashboard:unseen(s) return s and s.end_ts > (self.prefs.seen_sleep or 0) end
+
 function Dashboard:sleepPage(s)
     -- a little of what came before and after, to see where the sleep is
     local from, to = s.start_ts - HOUR, math.min(os.time(), s.end_ts + HOUR)
     local timeline = Analysis.timeline(self.store, from, to)
     local procs, cause = Analysis.sleepProcesses(self.store, s)
     local details = s.unusual
+    if s.unusual and self:unseen(s) then
+        -- the first page needn't bring it up again
+        self.prefs.seen_sleep = s.end_ts
+        if self.main then self.main:changed() end
+    end
     return open(function()
         local figure, unit = Text.split(Text.duration(s.secs))
         local blocks = { Block.cells({
@@ -557,32 +581,22 @@ end
 
 ------------------------------------------------------------ light and Wi-Fi
 
--- What the first page's bar says, in words. The bars on the light and Wi-Fi pages
--- are plain averages, so they can differ from it.
--- What to do about it, from what light and Wi-Fi were found to add; nil if nothing.
-local function advice(extra)
-    local light, wifi = extra and extra.light or {}, extra and extra.wifi or {}
-    local off_helps = light.above == 0
-    if light.matters and wifi.matters then
-        return off_helps and _("Turn the light off where you can, and Wi-Fi when you don't need it.")
-            or _("Dim the light where you can, and turn Wi-Fi off when you don't need it.")
-    elseif light.matters then
-        return off_helps and _("Turn the light off where you can.") or _("Dim the light where you can.")
-    elseif wifi.matters then
-        return _("Turn Wi-Fi off when you don't need it.")
+-- What light or Wi-Fi adds to an hour of reading, like for like: the answer, and
+-- what it rests on or what to do about it. The bars are plain averages, so they
+-- can differ from it.
+local function answer(by, extra)
+    local wifi = by == "wifi"
+    local e = extra and extra[wifi and "wifi" or "light"]
+    if not (e and e.enough) then
+        return _("Too early to say"), wifi and _("It takes a few hours of reading with Wi-Fi on, and a few with it off.")
+            or _("It takes a few hours of reading in bright light, and a few with it low or off.")
     end
-end
-
-local function matchedText(by, extra)
-    local e = extra and extra[by == "wifi" and "wifi" or "light"]
-    if not (e and e.enough) then return end
-    if by == "wifi" then
-        return e.matters and T(_("At the same light, Wi-Fi adds %1 an hour (last 60 days)."), Text.about(e.extra))
-            or _("At the same light, Wi-Fi makes no clear difference (last 60 days).")
-    end
-    local light = e.above == 0 and _("having it on") or T(_("light above %1"), e.above .. "%")
-    return e.matters and T(_("With Wi-Fi the same, %1 adds %2 an hour (last 60 days)."), light, Text.about(e.extra))
-        or T(_("With Wi-Fi the same, %1 makes no clear difference (last 60 days)."), light)
+    local what = wifi and _("Wi-Fi") or e.above == 0 and _("Having the light on") or T(_("Light above %1"), e.above .. "%")
+    local basis = wifi and _("Compared at the same light.") or _("Compared with Wi-Fi the same.")
+    if not e.matters then return T(_("%1 makes no clear difference"), what), basis end
+    local tip = wifi and _("Turn it off when you don't need it.")
+        or e.above == 0 and _("Turn the light off where you can.") or _("Dim the light where you can.")
+    return T(_("%1 adds %2 an hour"), what, Text.about(e.extra)), basis .. " " .. tip
 end
 
 -- by: "brightness" or "wifi"; held: { key = value } when one of the other's bars was tapped
@@ -600,9 +614,10 @@ function Dashboard:costPage(by, held)
         for __, g in ipairs(groups) do
             if g.solid then most = math.max(most, g.rate) end
         end
-        local function use(all)
+        local function set(key, value)
             return function(page)
-                self.prefs.all_use = all
+                self.prefs[key] = value
+                if held then self.main:changed() end -- it goes by the same choices
                 page:rebuild()
             end
         end
@@ -612,17 +627,16 @@ function Dashboard:costPage(by, held)
             add(blocks, Block.segments({
                 { text = _("Light"), selected = by ~= "wifi", tap = by == "wifi" and function() self:costPage("brightness") end },
                 { text = _("Wi-Fi"), selected = by == "wifi", tap = by ~= "wifi" and function() self:costPage("wifi") end },
-            }, _("Compare"), true))
+            }))
+            if #groups > 0 then
+                local said, why = answer(by, self.extra)
+                add(blocks, Block.band(by == "wifi" and _("What Wi-Fi adds") or _("What light adds"), _("while reading, last 60 days"), nil, _("last 60 days")),
+                    Block.statement{ { said, "row" }, { why } })
+            end
         end
-        add(blocks,
-            Block.segments({ { text = _("While reading"), selected = not all_use, tap = all_use and use(false) },
-                             { text = _("Everything"), selected = all_use, tap = not all_use and use(true) } },
-                           _("During"), true),
-            self.periodButtons(days, function(value, page)
-                self.prefs.cost_days = value
-                page:rebuild()
-            end, 1, _("Period")))
-        local chart = { Block.band(_("Used per hour"), held and Text.with(other, held[other]) or nil) }
+        local period = self.periodLabel(days):lower()
+        local chart = { Block.band(_("Used per hour"), held and Text.with(other, held[other])
+            or T(_("%1, %2"), all_use and _("all use") or _("while reading"), period), nil, not held and period or nil) }
         local items, unsure = {}, false
         for i, g in ipairs(groups) do
             local name = g.names[1]
@@ -631,8 +645,9 @@ function Dashboard:costPage(by, held)
                 label = by == "wifi" and Text.cost(by, name) or Analysis.dash(name),
                 short = by ~= "wifi" and (Analysis.dash(name):gsub("%%", "")) or nil,
                 value = g.solid and Text.number(math.max(0, g.rate)) .. "%" or nil, empty = not g.solid,
-                sub = Text.duration(g.secs),
+                sub = Text.hours(g.secs),
                 parts = g.solid and most > 0 and { { math.max(0, g.rate) / most, "awake" } } or nil,
+                opens = not held or nil,
                 tap = not held and function() self:costPage(other, { [by] = name }) end or nil,
             }
         end
@@ -643,21 +658,17 @@ function Dashboard:costPage(by, held)
             add(blocks, Block.text((held or first and first < self.since(2)) and _("Nothing in this time.")
                 or _("Nothing yet. Come back tomorrow.")))
         else
-            local hint = _("Below each: how long it was measured.")
+            local hint = _("Hours: how long it was measured.")
             if unsure then hint = hint .. " " .. _("A dashed line: too early to tell.") end
-            if not held then
-                hint = hint .. " " .. (by == "wifi" and _("Tap one to see it by light.")
-                    or _("Tap one to see it with and without Wi-Fi."))
-            end
-            local text = not held and not all_use and matchedText(by, self.extra)
             chart[2] = Block.columns(items, 230)
             if not wide then add(blocks, chart[2]) end
             add(blocks, Block.text(hint, { face = "small" }))
-            if text then
-                local tip = advice(self.extra)
-                add(blocks, Block.band(_("Like for like")), Block.text(tip and text .. " " .. tip or text))
-            end
         end
+        add(blocks,
+            Block.segments({ { text = _("While reading"), selected = not all_use, tap = all_use and set("all_use", false) },
+                             { text = _("Everything"), selected = all_use, tap = not all_use and set("all_use", true) } },
+                           _("During"), true),
+            self.periodButtons(days, function(value, page) set("cost_days", value)(page) end, 1, _("Period")))
         return { title = held and (by == "wifi" and _("With and without Wi-Fi") or _("By light"))
                      or _("What uses battery"), blocks = blocks, side = wide and chart or nil }
     end
@@ -672,15 +683,16 @@ end
 -- What is below a figure must fit on one line, or the rest would move.
 
 -- What an hour of something uses, once there are ten minutes of it.
-local function rateCell(caption, g, tap)
+-- measured: what it was measured over, "from %1 of reading"
+local function rateCell(caption, g, measured, tap)
     if not g or g.secs < 600 then
         return { caption = caption, tap = tap, figure = "–", detail = _("not measured yet") }
     end
     local low = g.rate < 0.05
     return { caption = caption, tap = tap, before = low and "<" or not g.solid and "≈" or nil,
              figure = low and "0.1" or string.format(g.rate < 9.95 and "%.1f" or "%.0f", g.rate),
-             unit = _("% an hour"), short = { unit = "%/h" },
-             detail = T(g.solid and _("over %1") or _("rough, over %1"), Text.duration(g.secs)) }
+             unit = _("% an hour"), short = { unit = "%/h", detail = T(_("over %1"), Text.hours(g.secs)) },
+             detail = T(g.solid and measured or _("rough, from %1"), Text.hours(g.secs)) }
 end
 
 -- Everything the first page says, worked out once per visit.
@@ -698,9 +710,9 @@ function Dashboard:answers()
     a.usual = usual and usual.secs >= 2 * DAY and usual.drop >= 5 and usual.solid and usual or nil
     for __, s in ipairs(Analysis.sleeps(store, self.since(60))) do
         if s.long then a.sleep = s end
-        if s.unusual and s.end_ts >= self.since(7) then a.bad_sleep = s end
+        if s.unusual and s.end_ts >= self.since(7) then a.bad_sleep = s end -- the newest
     end
-    if a.bad_sleep then a.cause = select(2, Analysis.sleepProcesses(store, a.bad_sleep)) end
+    if self:unseen(a.bad_sleep) then a.cause = select(2, Analysis.sleepProcesses(store, a.bad_sleep)) end
     a.now = os.time()
     a.day = Analysis.timeline(store, a.now - DAY, a.now)
     a.day_used = Analysis.used(Analysis.totals(store, a.now - DAY, a.now))
@@ -713,22 +725,27 @@ function Dashboard:newsRow(a, status, known)
         self.setRecording(true)
         self:goTo("overview")
     end
-    local function row(text, sub, tap, mark) return Block.row{ text = text, sub = sub, tap = tap, mark = mark } end
-    if not status.enabled then return row(_("Recording is off"), _("Tap to turn it on"), restart, true) end
+    local function row(text, sub, tap, mark, button)
+        return Block.row{ text = text, sub = sub, tap = tap, mark = mark, button = button }
+    end
+    if not status.enabled then
+        return row(_("Recording is off"), _("What you use now is not recorded"), restart, true, _("Turn on"))
+    end
     if status.error then
         local function explain()
             UIManager:show(InfoMessage:new{ text = T(status.stopped and _("Recording has stopped after an error:\n%1")
                 or _("The last records could not be saved yet. They are kept and tried again.\n%1"), Text.error(status.error)) })
         end
         if status.stopped then
-            return row(_("Recording has stopped"), T(_("Tap to start again · %1"), Text.error(status.error)), restart, true)
+            return row(_("Recording has stopped"), Text.error(status.error), restart, true, _("Start again"))
         end
         return row(_("Can't save records right now"), _("They are kept and tried again"), explain, true)
     end
     local bad, last = a.bad_sleep, a.sleep
-    if bad then
-        return row(T(_("Lost %1 while asleep"), Text.lost(bad.drop) .. "%"),
-            Text.day(bad.start_ts) .. " · " .. (a.cause == "wifi" and _("Wi-Fi was busy, the likely cause") or _("cause unknown")),
+    -- until it has been looked at
+    if self:unseen(bad) then
+        return row(T(_("Lost %1 %2, usually %3"), Text.lost(bad.drop) .. "%", Text.when(bad.start_ts), Text.usual(bad.usual)),
+            a.cause == "wifi" and _("Wi-Fi was busy, the likely cause") or _("Cause unknown"),
             function() self:sleepPage(bad) end, true)
     end
     if not known then
@@ -738,7 +755,7 @@ function Dashboard:newsRow(a, status, known)
         return row(_("Getting started"), a.first and T(_("Recording since %1 %2. Read as usual."), Text.day(a.first):lower(), Text.time(a.first))
             or _("Recording starts now. Read as usual."))
     end
-    return row(_("Nothing unusual"), last and T(_("Last time asleep: %1 lost in %2"), Text.lost(last.drop) .. "%", Text.duration(last.secs))
+    return row(last and last.unusual and _("Nothing new") or _("Nothing unusual"), last and T(_("Last time asleep: %1 lost in %2"), Text.lost(last.drop) .. "%", Text.duration(last.secs))
         or _("No long sleep recorded yet"), last and function() self:sleepPage(last) end)
 end
 
@@ -754,8 +771,9 @@ function Dashboard:overviewPage()
             left.unit, left.detail = hours < 1.5 and _("hour") or _("hours"), _("days not known yet")
             if a.usual then
                 local days = a.level / a.usual.rate / 24
-                left.detail = days < 1.5 and _("or about a day")
-                    or T(_("or about %1 days"), Text.roughly(days))
+                left.short = { detail = days < 1.5 and _("or about a day") or T(_("or about %1 days"), Text.roughly(days)) }
+                left.detail = days < 1.5 and _("about a day at your usual pace")
+                    or T(_("about %1 days at your usual pace"), Text.roughly(days))
             end
         end
         local blocks = {
@@ -767,8 +785,11 @@ function Dashboard:overviewPage()
             self:newsRow(a, self.status(), reading),
             Block.band(_("Used per hour")),
             Block.cells({
-                rateCell(_("Reading"), a.reading, function() self:goTo("causes") end),
-                rateCell(_("Asleep"), a.asleep, function() self:goTo("sleeps") end),
+                rateCell(_("Reading"), a.reading, _("from %1 of reading"), function()
+                    self.prefs.all_use = false -- the figure tapped is about reading
+                    self:goTo("causes")
+                end),
+                rateCell(_("Asleep"), a.asleep, _("from %1 asleep"), function() self:goTo("sleeps") end),
             }, { size = size }),
         }
         local function level()
@@ -777,10 +798,13 @@ function Dashboard:overviewPage()
         end
         local chart = {
             Block.band(_("Last 24 hours"), T(_("used %1"), a.day_used and Text.percent(a.day_used) or "–"), level),
-            Block.level{ timeline = a.day, from = a.now - DAY, to = a.now, min = compact == 2 and 110 or 150, now = true, strip = true, tap = level },
+            Block.level{ timeline = a.day, from = a.now - DAY, to = a.now, min = compact == 2 and 95 or 150, now = true, strip = true, tap = level },
+            -- always all three, so the page keeps its shape
+            Block.legend({ { style = "awake", label = Text.state("awake") }, { style = "sleep", label = Text.state("sleep") },
+                { style = "charging", label = Text.state("charging") } }, true),
         }
         local side = isWide() and chart or nil
-        if not side then add(blocks, chart[1], chart[2]) end
+        if not side then add(blocks, unpack(chart)) end
         return { title = _("Battery log"), blocks = blocks, side = side, fit = true }
     end)
 end

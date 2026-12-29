@@ -293,11 +293,20 @@ function BatteryLog:addToMainMenu(menu_items)
                 text = _("Delete all recorded data"),
                 keep_menu_open = true,
                 callback = function()
+                    local first = require("bl_analysis").firstTime(getStore())
+                    local InfoMessage = require("ui/widget/infomessage")
+                    if not first then
+                        UIManager:show(InfoMessage:new{ text = _("Nothing has been recorded yet.") })
+                        return
+                    end
                     UIManager:show(require("ui/widget/confirmbox"):new{
-                        text = _("Delete everything Battery log has recorded?"),
-                        ok_text = _("Delete"),
+                        text = T(_("Delete everything recorded since %1? This can't be undone.\n\n"
+                            .. "To keep a copy, first choose Save data for a computer on Battery log's Advanced page."),
+                            require("bl_text").shortDate(first) .. os.date(" %Y", first)),
+                        ok_text = _("Delete all records"),
                         ok_callback = function()
                             getStore():clear()
+                            UIManager:show(InfoMessage:new{ text = _("All records deleted.") })
                         end,
                     })
                 end,

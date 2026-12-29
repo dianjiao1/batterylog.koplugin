@@ -56,7 +56,7 @@ minutes, marked as rough until there is enough data to trust them.
 
 When a sleep in the past week cost far more than usual, **Overview** says so under the battery level. Tap the
 warning to see that sleep and, if the plugin can tell, the likely cause. Here Wi-Fi stayed busy all night, and
-the battery lost 16% instead of about 1%.
+the battery lost 16% instead of about 1%. Once you have opened that sleep, the warning goes away.
 
 **Asleep** lists every sleep of the past year. Sort it by date or by how much each one cost.
 
@@ -67,25 +67,26 @@ the battery lost 16% instead of about 1%.
 
 ### "How much does the light cost? And Wi-Fi?"
 
-**Causes** shows the battery used per hour at each light level, or with Wi-Fi on and off. A fair comparison
-changes one thing at a time, so tap a bar to split it by the other: the picture on the right compares Wi-Fi on
-and off at the same light level. Below the bars, the plugin says what each one adds and what you can do about it.
+**Causes** says what the light adds, or Wi-Fi, and what you can do about it. The bars show the battery used per
+hour at each light level, or with Wi-Fi on and off. A fair comparison changes one thing at a time, so tap a bar to
+split it by the other: the picture on the right compares Wi-Fi on and off at the same light level.
 
 <p>
-<img src="screenshots/light.png" width="260" alt="Battery used per hour by light: 2.3% with the light off, 6.2% at 76-100%">
+<img src="screenshots/light.png" width="260" alt="Light above 25% adds about 3% an hour. Battery used per hour by light: 2.3% with the light off, 6.2% at 76-100%">
 <img src="screenshots/wifi.png" width="260" alt="With the light at 26-50%: 3.1% an hour with Wi-Fi off, 4.6% with it on">
 </p>
 
 ### "Where did today's battery go?"
 
 **Days** shows a week at a time and splits each day into use and sleep. Tap a day for its timeline. Earlier weeks
-are listed below; tap one to open it. **Level** draws the battery level itself; tap the line for the exact time
-and percentage. It also shows when you plugged the device in and unplugged it.
+are shown below; tap one to open it. **Level** draws the battery level itself. A line marks the latest reading; tap
+elsewhere on the chart to move it, and the text below gives the time, the level and what the device was doing. It
+also shows when you plugged the device in and unplugged it.
 
 <p>
 <img src="screenshots/days.png" width="260" alt="Battery used each day, split into in use and asleep">
 <img src="screenshots/day.png" width="260" alt="One day: level chart, state strip and a list of what happened">
-<img src="screenshots/level.png" width="260" alt="Battery level over 24 hours, with a tapped moment: 14:26, 65%, asleep">
+<img src="screenshots/level.png" width="260" alt="Battery level over 24 hours, with a moment marked: 14:36, 65%, asleep">
 </p>
 
 ### "How long has this charge lasted?"
@@ -94,15 +95,15 @@ Choose **Charge** in **Level**. The chart starts when you last plugged the devic
 you unplugged it and what it has used since. Once it has used 20%, you also see how long a full charge would last.
 The arrow goes back to earlier charges.
 
-<img src="screenshots/level-charge.png" width="260" alt="Plugged in 18:42 at 20%, unplugged 21:42. 5 days since then, used 53%; a full charge lasts 9.5 days">
+<img src="screenshots/level-charge.png" width="260" alt="Plugged in 20:05 at 13%, unplugged 21:25. 24 hours since then, used 20%; a full charge lasts 5.1 days">
 
 ### "Did that update make it worse?"
 
 Wait a week, then open **Advanced → Compare periods**. It sets the last 7 or 30 days against the ones before, and
 says when a difference is too small to mean anything. In this example reading costs the same as before. Sleep
-costs more, because of that one bad night.
+costs more, and the page points to that one bad night.
 
-<img src="screenshots/compare.png" width="260" alt="Reading: no clear change. Asleep: more than before">
+<img src="screenshots/compare.png" width="260" alt="Reading: no clear change. Asleep: uses more than before, with one unusual sleep">
 
 ### "Is my battery wearing out?"
 
@@ -118,7 +119,7 @@ light.
 ### "I have my own question"
 
 **Advanced → Explore** lets you ask it. Group your records by one or two things, such as light, Wi-Fi, book
-format or hour of the day, and hold others constant.
+format or hour of the day, and hold others constant. Tap a bar to look inside it; the arrow at the top goes back.
 
 Do PDFs use more battery than EPUBs? Group by book format. Then hold *Screen in use* at reading, and hold the
 light and Wi-Fi at one value each. If a bar is only an outline, it has too little data to trust.
@@ -139,7 +140,7 @@ In **Tools → Battery log**:
 | Record background processes | on | Needed to find the cause of a bad night, but the most work for the device |
 | Record book titles | off | Lets you compare books in Explore |
 | Check the battery every | 2 min | Only while you use the device |
-| Delete all recorded data | | Asks first |
+| Delete all recorded data | | Asks first. You can't undo it |
 
 ## Does it drain the battery itself?
 

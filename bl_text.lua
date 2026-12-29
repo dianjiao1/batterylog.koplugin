@@ -36,10 +36,18 @@ function Text.about(n)
     return n < 0.95 and _("less than 1%") or T(_("about %1"), string.format("%.0f%%", n))
 end
 
-function Text.duration(secs)
-    if secs >= 48 * 3600 then return T(_("%1 days"), number(secs / 86400)) end
+--- What a sleep usually costs, for "usually 1%"
+function Text.usual(n) return n < 0.95 and _("less than 1%") or Text.percent(n) end
+
+--- Time that was added up, never in days: "2 days" would sound like the last two.
+function Text.hours(secs)
     if secs >= 3600 then return T(_("%1 h"), number(secs / 3600)) end
     return T(_("%1 min"), math.floor(secs / 60 + 0.5))
+end
+
+function Text.duration(secs)
+    if secs >= 48 * 3600 then return T(_("%1 days"), number(secs / 86400)) end
+    return Text.hours(secs)
 end
 
 --- "3.1 h" as "3.1", "h"
@@ -84,6 +92,17 @@ function Text.day(ts)
     if day == dayStart(now) then return _("Today") end
     if day == dayStart(now, -1) then return _("Yesterday") end
     return Text.date(ts)
+end
+
+--- When a sleep in the past week was: "last night", "on Tuesday night", "today"
+function Text.when(ts)
+    local hour = tonumber(os.date("%H", ts))
+    local night = hour >= 20 or hour < 4
+    if night then ts = ts - 4 * 3600 end -- after midnight it's still that night
+    local day, now = dayStart(ts), os.time()
+    if day == dayStart(now) then return _("today") end
+    if day == dayStart(now, -1) then return night and _("last night") or _("yesterday") end
+    return T(night and _("on %1 night") or _("on %1"), os.date("%A", ts))
 end
 
 --- "Sat 26 Dec, 23:10 – 07:40"

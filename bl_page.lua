@@ -27,29 +27,52 @@ local Block = {}
 
 local PAD = 17 -- at the sides, before scaling
 
---- Text that wraps. opts: face, lines (room for at least so many), rule (a line below)
-function Block.text(text, opts)
-    opts = opts or {}
-    local box
+-- text, or short (if there is one) where text is wider than room
+local function fitting(text, short, room, caption)
+    if not short then return text end
+    local w = caption and Draw.caption(nil, 0, 0, text) or Draw.measure(text, { face = "small" }).w
+    return w > room and short or text
+end
+
+--- What there is to say, largest first: each { text, face }, and each wraps. A
+-- line is a space if there is nothing to say but it should keep its room. last:
+-- nothing below that needs a line
+function Block.statement(lines, last)
+    local boxes = {}
     local block = {}
+    function block.free()
+        for __, box in ipairs(boxes) do box:free() end
+        boxes = {}
+    end
     function block.height(w)
         block.free()
-        box = TextBoxWidget:new{ text = text, face = Draw.face[opts.face or "normal"], width = w - 2 * px(PAD) }
-        return math.max(box:getSize().h, (opts.lines or 0) * box:getLineHeight()) + px(20)
+        local h = px(20)
+        for i, line in ipairs(lines) do
+            boxes[i] = TextBoxWidget:new{ text = line[1], face = Draw.face[line[2] or "small"], width = w - 2 * px(PAD) }
+            h = h + boxes[i]:getSize().h
+        end
+        return h
     end
     function block.paint(bb, x, y, w, h)
-        box:paintTo(bb, x + px(PAD), y + px(9))
-        if opts.rule then Draw.across(bb, x, y + h - px(1), w) end
-    end
-    function block.free()
-        if box then box:free() end
-        box = nil
+        local at = y + px(9)
+        for __, box in ipairs(boxes) do
+            box:paintTo(bb, x + px(PAD), at)
+            at = at + box:getSize().h
+        end
+        if not last then Draw.across(bb, x, y + h - px(1), w) end
     end
     return block
 end
 
---- A shaded band that names what follows, with a figure at the right.
-function Block.band(text, right, tap)
+--- Text that wraps. opts: face, rule (a line below)
+function Block.text(text, opts)
+    opts = opts or {}
+    return Block.statement({ { text, opts.face or "normal" } }, not opts.rule)
+end
+
+--- A shaded band that names what follows, with a figure at the right; short is
+-- for where that doesn't fit.
+function Block.band(text, right, tap, short)
     return {
         keep = true, tap = tap,
         height = function() return px(30) end,
@@ -63,7 +86,8 @@ function Block.band(text, right, tap)
                 Draw.icon(bb, edge - px(5), y + math.floor(h / 2), "caret-right", 15)
                 edge = edge - px(20)
             end
-            local right_w = right and Draw.caption(bb, edge, base, right,
+            local room = edge - left - px(12) - Draw.caption(nil, 0, 0, text)
+            local right_w = right and Draw.caption(bb, edge, base, fitting(right, short, room, true),
                 { align = "right", max = math.floor((edge - left) * 0.68) }) or 0
             Draw.caption(bb, left, base, text, { max = edge - left - right_w - px(12) })
         end,
@@ -88,7 +112,7 @@ end
 
 --- Figures side by side. A cell: caption, note (at the right of the caption),
 -- before (small, before the figure), figure, unit, detail (wraps), short ({
--- caption, unit } for where the full ones don't fit), mark (a warning), level (0 to 100: a battery bar), tap. opts: size ("huge", "figure",
+-- caption, unit, detail } for where the full ones don't fit), mark (a warning), level (0 to 100: a battery bar), tap. opts: size ("huge", "figure",
 -- "compact"), last (nothing below that brings its own line)
 function Block.cells(cells, opts)
     opts = opts or {}
@@ -107,7 +131,8 @@ function Block.cells(cells, opts)
         local most = 0
         each(cells, w, function(c, _left, cell_w, i)
             if c.detail then
-                details[i] = TextBoxWidget:new{ text = c.detail, face = Draw.face.small, width = cell_w - 2 * px(PAD) }
+                local room = cell_w - 2 * px(PAD)
+                details[i] = TextBoxWidget:new{ text = fitting(c.detail, c.short and c.short.detail, room), face = Draw.face.small, width = room }
                 most = math.max(most, details[i]:getSize().h)
             end
             if c.level then most = math.max(most, px(17)) end
@@ -131,14 +156,15 @@ function Block.cells(cells, opts)
                 at = at + px(21)
             end
             local short = c.short or {}
-            local caption, unit = c.caption, c.unit
-            if short.caption and Draw.caption(nil, 0, 0, caption) > edge - at - note_w then caption = short.caption end
-            Draw.caption(bb, at, base, caption, { max = edge - at - note_w })
+            local room = edge - at - note_w
+            Draw.caption(bb, at, base, fitting(c.caption, short.caption, room, true), { max = room })
             base, at = y + px(27 + figure_h), inner
             if c.before then at = at + Draw.text(bb, at, base, c.before, { base = true }).w + px(5) end
             at = at + Draw.text(bb, at, base, c.figure, { base = true, face = size, max = edge - at }).w
-            if short.unit and Draw.measure(unit, { face = "small" }).w > edge - at - px(7) then unit = short.unit end
-            if unit then Draw.text(bb, at + px(7), base, unit, { base = true, face = "small", max = edge - at - px(7) }) end
+            if c.unit then
+                room = edge - at - px(7)
+                Draw.text(bb, at + px(7), base, fitting(c.unit, short.unit, room), { base = true, face = "small", max = room })
+            end
             local below = y + px(34 + figure_h)
             if c.level then
                 local bar_w = edge - inner
@@ -152,7 +178,8 @@ function Block.cells(cells, opts)
 end
 
 --- One line of a list: text, sub (smaller, below), right (a caption), value
--- (plain text) or figure and unit, mark (a warning), tap
+-- (plain text) or figure and unit, mark (a warning), tap, button (what a tap
+-- does at once, in a box; without it a tap opens something, and a chevron says so)
 -- fill(r), if given, adds the texts when the row is first painted: for long lists.
 function Block.row(r)
     return {
@@ -166,7 +193,13 @@ function Block.row(r)
             local left, right = x + px(PAD), x + w - px(PAD)
             local middle = y + math.floor(h / 2)
             local base = middle + px(r.sub and -3 or 6)
-            if r.tap then
+            if r.button then
+                local box_w = Draw.measure(r.button, { face = "small" }).w + px(28)
+                local box_h = math.min(h - px(12), px(40))
+                bb:paintBorder(right - box_w, middle - math.floor(box_h / 2), box_w, box_h, px(1), Draw.ink)
+                Draw.text(bb, right - math.floor(box_w / 2), middle + px(5), r.button, { base = true, face = "small", align = "center" })
+                right = right - box_w - px(12)
+            elseif r.tap then
                 Draw.icon(bb, right - px(5), middle, "caret-right", 18)
                 right = right - px(24)
             end
@@ -202,8 +235,9 @@ function Block.row(r)
 end
 
 --- Choices in joined boxes, the one in force solid black: { { text, selected, tap } }.
--- Without selected they are actions; one without a tap is not available. With a
--- label (at the left) and join (more of them below), they are an option.
+-- One without a tap is not available. With a label (at the left) and join (more
+-- of them below), they are an option. One with list opens a list, and has an
+-- arrow down; short is its text where the full one doesn't fit.
 function Block.segments(cells, label, join)
     local function area(w)
         local left = px(PAD) + (label and math.floor(w * 0.2) or 0)
@@ -222,6 +256,12 @@ function Block.segments(cells, label, join)
             each(cells, w, function(c, left, cell_w, i)
                 if i > 1 then Draw.down(bb, x + left, y, h, Draw.ink) end
                 if c.selected then bb:paintRect(x + left, y, cell_w, h, Draw.ink) end
+                if c.list then
+                    local room = cell_w - px(38)
+                    Draw.text(bb, x + left + px(10), y + math.floor(h / 2) + px(5), fitting(c.text, c.short, room), { base = true, face = "small", max = room })
+                    Draw.icon(bb, x + left + cell_w - px(14), y + math.floor(h / 2), "caret-down", 14)
+                    return
+                end
                 Draw.text(bb, x + left + math.floor(cell_w / 2), y + math.floor(h / 2) + px(5), c.text,
                     { base = true, face = "small", align = "center", max = cell_w - px(10),
                       color = c.selected and Draw.paper or not c.tap and Draw.off or nil })
@@ -292,7 +332,9 @@ end
 --- Standing bars. items: { { label, short (used by all if a label doesn't fit;
 -- without it every other label is left out), value (above), sub (below the label), parts
 -- (as for a bar, from the bottom up), current (label underlined), empty (nothing
--- to show: a dashed line), tap } }; min: height
+-- to show: a dashed line), tap, opens (the tap opens a page: a chevron by the
+-- label), sub_style (a sample of that fill before sub, to say what it's about)
+-- } }; min: height
 function Block.columns(items, min)
     local block = { stretch = true, tap = tapCell(items, px(PAD)) }
     function block.height() return px(min or 190) end
@@ -304,7 +346,14 @@ function Block.columns(items, min)
         x, w = x + px(PAD), w - 2 * px(PAD)
         local tight = false
         each(items, w, function(c, _left, cell_w)
-            tight = tight or Draw.caption(nil, 0, 0, c.label) > cell_w - px(3)
+            tight = tight or Draw.caption(nil, 0, 0, c.label) + (c.opens and px(15) or 0) > cell_w - px(3)
+        end)
+        -- the same for all: the chevron goes by the label or else by the sub, and samples only where there's room
+        local by_sub, samples, size = false, true, px(11)
+        each(items, w, function(c, _left, cell_w)
+            local room = cell_w - px(6)
+            by_sub = by_sub or c.opens and c.sub and Draw.caption(nil, 0, 0, tight and c.short or c.label) + px(18) > room or false
+            samples = samples and (not c.sub or Draw.measure(c.sub, { face = "small" }).w + size + px(5) <= room)
         end)
         each(items, w, function(c, left, cell_w, i)
             local label = tight and (c.short or (#items - i) % 2 == 1 and "") or c.label
@@ -327,19 +376,29 @@ function Block.columns(items, min)
             if c.value then
                 Draw.text(bb, middle, top - px(8), c.value, { base = true, face = "small", align = "center", max = cell_w })
             end
-            local label_w = Draw.caption(bb, middle, bottom + px(19), label,
-                { align = "center", max = tight and not c.short and 2 * cell_w or cell_w })
+            local shift = c.opens and not by_sub and px(7) or 0
+            local label_w = Draw.caption(bb, middle - shift, bottom + px(19), label,
+                { align = "center", max = tight and not c.short and 2 * cell_w or cell_w - 2 * shift })
+            if c.opens and not by_sub then
+                Draw.icon(bb, middle - shift + math.floor(label_w / 2) + px(9), bottom + px(15), "caret-right", 14)
+            end
             if c.current and label_w > 0 then bb:paintRect(middle - math.floor(label_w / 2), bottom + px(22), label_w, px(1.5), Draw.ink) end
             if c.sub then
-                Draw.text(bb, middle, bottom + px(41), c.sub, { base = true, face = "small", align = "center", max = cell_w - px(2) })
+                local sample = c.sub_style and samples and not by_sub
+                local chevron = c.opens and by_sub
+                local at = middle + (sample and math.floor((size + px(5)) / 2) or chevron and -px(6) or 0)
+                local sub_w = Draw.text(bb, at, bottom + px(41), c.sub, { base = true, face = "small", align = "center", max = cell_w - px(2) }).w
+                if chevron then Draw.icon(bb, at + math.floor(sub_w / 2) + px(9), bottom + px(37), "caret-right", 14) end
+                if sample then page:fill(bb, at - math.floor(sub_w / 2) - px(5) - size, bottom + px(41) - size, size, size, c.sub_style) end
             end
         end)
     end
     return block
 end
 
---- Samples of the fills, each with its name. items: { { style, label } }
-function Block.legend(items)
+--- Samples of the fills, each with its name. items: { { style, label } }; last:
+-- nothing below that needs a line
+function Block.legend(items, last)
     local function flow(w, fn)
         local x, y, line_h = 0, 0, px(24)
         for __, item in ipairs(items) do
@@ -359,7 +418,7 @@ function Block.legend(items)
                 if item.style then page:fill(bb, ix, iy + px(5), px(18), px(14), item.style) end
                 Draw.text(bb, ix + (item.style and px(26) or 0), iy + px(17), item.label, { base = true, face = "small" })
             end)
-            Draw.across(bb, x, y + h - px(1), w)
+            if not last then Draw.across(bb, x, y + h - px(1), w) end
         end,
     }
 end
@@ -370,11 +429,20 @@ end
 local function timeMarks(from, to)
     local marks, span = {}, to - from
     if span <= 2 * 86400 then
-        for i = 0, 3 do marks[#marks + 1] = { ts = from + span * i / 3 } end
-        for i, m in ipairs(marks) do
-            m.text = (i == 1 or span > 86400) and os.date("%a ", m.ts) .. Text.time(m.ts) or Text.time(m.ts)
+        local every = 1 -- on the hour, at most five of them
+        for __, hours in ipairs({ 1, 2, 3, 6, 12 }) do
+            every = hours
+            if span / 3600 <= hours * 4.5 then break end
         end
-        marks[1].align, marks[4].align = "left", "right"
+        local d = os.date("*t", from)
+        for hour = 0, 72, every do
+            local ts = os.time{ year = d.year, month = d.month, day = d.day, hour = hour }
+            if ts >= from and ts <= to then
+                local text = Text.time(ts)
+                if #marks == 0 or os.date("%H", ts) == "00" then text = os.date("%a ", ts) .. text end
+                marks[#marks + 1] = { ts = ts, text = text }
+            end
+        end
     else
         local every = math.ceil(span / 86400 / 6)
         for i = 0, 6 do
@@ -389,8 +457,8 @@ end
 
 --- Battery level over time with a band below for how the time was spent.
 -- c: timeline (Analysis.timeline), from, to, min (height), strip (show the band; without
--- it only charges are marked there), selected (time), now (a dot at the end of
--- the line), marks (moments on the line, oldest first: { ts, level, text, above:
+-- it only charges are marked there), selected (a time to
+-- mark, with a line and a ring), now (a dot at the end of the line), marks (moments on the line, oldest first: { ts, level, text, above:
 -- over the chart, or else by the line, beside: start to the right of it }; a
 -- text that has no room is left out), tap(page), or on_tap(time, page)
 function Block.level(c)
@@ -416,7 +484,9 @@ function Block.level(c)
         for __, m in ipairs(timeMarks(c.from, c.to)) do
             bb:paintRect(math.min(tx(m.ts), left + plot_w - 1), bottom, px(1), px(5), Draw.ink)
             local label_w, at = Draw.caption(nil, 0, 0, m.text), tx(m.ts)
-            at = m.align == "right" and at - label_w or m.align ~= "left" and at - math.floor(label_w / 2) or at
+            if m.align ~= "left" then
+                at = math.max(left, math.min(at - math.floor(label_w / 2), left + plot_w - label_w))
+            end
             if at >= free then
                 Draw.caption(bb, at, bottom + px(19), m.text)
                 free = at + label_w + px(10)
@@ -449,6 +519,7 @@ function Block.level(c)
         end
         -- the line itself; nothing is drawn across time that isn't known
         local thick, line, end_x, end_y = px(2.5), {}, nil, nil
+        local selected_y
         for __, r in ipairs(c.timeline) do
             if r.state ~= "off" and r.state ~= "unknown" and r.end_ts > r.start_ts then
                 local s, e = math.max(r.start_ts, c.from), math.min(r.end_ts, c.to)
@@ -457,6 +528,9 @@ function Block.level(c)
                 local y0 = ly(r.batt_start + slope * (s - r.start_ts))
                 local y1 = ly(r.batt_start + slope * (e - r.start_ts))
                 end_x, end_y = x1, y1
+                if c.selected and c.selected >= s and c.selected <= e then
+                    selected_y = ly(r.batt_start + slope * (c.selected - r.start_ts))
+                end
                 line[#line + 1] = { x0, y0, x1, y1 }
                 local steps = math.max(1, x1 - x0, math.abs(y1 - y0))
                 for i = 0, steps, math.max(1, thick - 1) do
@@ -505,8 +579,13 @@ function Block.level(c)
             bb:paintCircle(math.min(end_x, x + w - r - 1), end_y, r, Draw.ink)
         end
         if c.selected then
-            for yy = top, band_y + band_h - px(3), px(6) do
-                if yy < bottom or yy >= band_y then bb:paintRect(tx(c.selected), yy, px(1.5), px(3), Draw.ink) end
+            local last = c.timeline[#c.timeline]
+            if not selected_y and last and c.selected >= last.end_ts then selected_y = end_y end
+            local sx, ring = tx(c.selected), px(6)
+            bb:paintRect(sx, top, px(1.5), bottom - top, Draw.ink)
+            if selected_y then
+                bb:paintCircle(sx, selected_y, ring, Draw.ink)
+                bb:paintCircle(sx, selected_y, ring - px(2.5), Draw.paper)
             end
         end
     end
@@ -525,7 +604,7 @@ end
 -- build(page, compact) -> { title, subtitle (a caption at the right), blocks,
 -- side (blocks that go beside the others on a wide screen), tabs ({ { icon,
 -- text, selected, tap } }, at the bottom), menu, back and forward (page turns
--- past the last page, such as the next day), undo (what the Back key does
+-- past the last page, such as the next day), undo (what going back does
 -- first), fit }. With fit, it should all be on one page: it's tried with
 -- compact = 0, then 1 and 2.
 local Page = InputContainer:extend{
@@ -584,10 +663,15 @@ local function place(blocks, x, y0, w, avail)
         pages[#pages + 1] = current
         current, y = {}, 0
     end
+    local heights = {} -- the block after a band is asked for twice, and wraps its text each time
+    local function height(b)
+        heights[b] = heights[b] or b.height(w)
+        return heights[b]
+    end
     for i, b in ipairs(blocks) do
-        local h = math.min(b.height(w), avail)
+        local h = math.min(height(b), avail)
         local need = h
-        if b.keep and blocks[i + 1] then need = need + blocks[i + 1].height(w) end
+        if b.keep and blocks[i + 1] then need = need + height(blocks[i + 1]) end
         if y > 0 and y + need > avail then finish() end
         current[#current + 1] = { block = b, x = x, y = y0 + y, w = w, h = h }
         y = y + h
@@ -598,7 +682,12 @@ end
 
 local HEADER, CELL, TABS = 50, 52, 62 -- before scaling
 
+--- What the page shows has changed while it was under another: it is laid out
+-- again when it's next painted.
+function Page:changed() self.stale = true end
+
 function Page:layout()
+    self.stale = nil
     if self.def then freeBlocks(self.def) end
     self.dimen.w, self.dimen.h = Screen:getWidth(), Screen:getHeight()
     local w, h = self.dimen.w, self.dimen.h
@@ -686,7 +775,7 @@ end
 
 function Page:paintTo(bb, x, y)
     -- turned since: also for pages under others, which get no event
-    if self.dimen.w ~= Screen:getWidth() or self.dimen.h ~= Screen:getHeight() then self:layout() end
+    if self.stale or self.dimen.w ~= Screen:getWidth() or self.dimen.h ~= Screen:getHeight() then self:layout() end
     self.colored = false
     bb:paintRect(x, y, self.dimen.w, self.dimen.h, Draw.paper)
     for __, p in ipairs(self.pages[self.page_no]) do
@@ -742,7 +831,7 @@ end
 function Page:onNextPage() return self:turn(1) end
 function Page:onPrevPage() return self:turn(-1) end
 
--- the Back key: undoes a step within the page first, if it has one
+-- the Back key and the arrow: undoes a step within the page first, if it has one
 function Page:onGoBack()
     if self.def.undo then self.def.undo(self) else self:onClose() end
     return true
@@ -761,7 +850,7 @@ function Page:onTapPage(_arg, ges)
             self.closing = true
             UIManager:nextTick(function() self:closeAll() end)
         elseif self.def.menu and x >= self.header.w - 2 * cell then self.def.menu(self)
-        elseif not self.def.tabs and x < cell * 2 then self:onClose() end
+        elseif not self.def.tabs and x < cell * 2 then self:onGoBack() end
         return true
     end
     if self.tabs and y >= self.tabs.y then

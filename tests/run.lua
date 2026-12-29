@@ -691,7 +691,7 @@ end)
 test("pages: a bad night is on the first page, with its cause behind it", function()
     local store = badNight()
     open(store)
-    has(Env.paint(), "while asleep")
+    has(Env.paint(), "Lost 16% yesterday, usually 1%")
     has(Env.paint(), "Wi-Fi was busy")
     local sleeps = Analysis.sleeps(store, 0)
     Dashboard:sleepPage(sleeps[#sleeps])
@@ -748,9 +748,115 @@ end)
 test("pages: what to do about light and Wi-Fi is on Causes", function()
     open(manyDays(30))
     Dashboard:goTo("causes")
-    has(Env.paint(), "Like for like")
+    has(Env.paint(), "What light adds")
+    has(Env.paint(), "Light above")
     has(Env.paint(), "Dim the light where you can")
+    assert(not Env.paint():find("Turn it off", 1, true), "Wi-Fi's advice on the page about light")
+    Dashboard:costPage("wifi")
+    has(Env.paint(), "What Wi-Fi adds")
+    assert(not Env.paint():find("Dim", 1, true), "the light's advice on the page about Wi-Fi")
     Env.closeAll()
+end)
+
+test("pages: a bad night leaves the first page once it was opened, and a new one comes back", function()
+    local store, prefs = badNight(), {}
+    open(store, prefs)
+    local _text, page = Env.paint()
+    page.def.blocks[2].tap(page)
+    has(Env.paint(), "Likely cause")
+    Env.stack[#Env.stack]:onClose()
+    local text = Env.paint() -- the page below, not opened again
+    assert(not text:find("usually", 1, true), "still there")
+    open(store, prefs)
+    assert(not Env.paint():find("usually", 1, true), "back again")
+    prefs.seen_sleep = prefs.seen_sleep - DAY -- as if the one seen was an earlier one
+    Dashboard:goTo("overview")
+    has(Env.paint(), "usually")
+    Env.closeAll()
+end)
+
+test("pages: Causes follows a choice made on the page that one of its bars opened", function()
+    open(manyDays(30), {})
+    Dashboard:costPage("brightness")
+    has(Env.paint(), "last 30 days")
+    Dashboard:costPage("wifi", { brightness = "off" })
+    local _text, page = Env.paint()
+    for _, p in ipairs(page.pages[1]) do
+        if p.y > 700 and p.block.tap then p.block.tap(page, p.w - 40, 10, p.w) end -- the last of each: Everything, Year
+    end
+    page:onClose()
+    has(Env.paint(), "all use, last 365 days")
+    Env.closeAll()
+end)
+
+test("pages: Reading on the first page opens Causes about reading", function()
+    local prefs = { all_use = true }
+    open(manyDays(30), prefs)
+    local _text, page = Env.paint()
+    page.def.blocks[4].tap(page, 10, 10, page.dimen.w)
+    has(Env.paint(), "while reading, last 30 days")
+    Env.closeAll()
+end)
+
+test("pages: the arrow in Explore goes back a step first, then closes", function()
+    open(manyDays(30))
+    Dashboard:goTo("advanced") -- which hands it the records
+    Advanced:explore{ by1 = "brightness", by2 = "wifi", days = 30, filters = {} }
+    local _text, page = Env.paint()
+    local tapped
+    for _, p in ipairs(page.pages[1]) do
+        if not tapped and p.h > 100 and p.block.tap and p.y > 700 then tapped = p end
+    end
+    tapped.block.tap(page, 10, 10, tapped.w)
+    same(page.def.title, "Wi-Fi")
+    has(Env.paint(), "Hold: 1 set")
+    local arrow = { pos = { x = 5, y = 5 } }
+    page:onTapPage(nil, arrow)
+    same(page.def.title, "Light × Wi-Fi")
+    same(#Env.stack, 2)
+    page:onTapPage(nil, arrow)
+    same(#Env.stack, 1)
+    Env.closeAll()
+end)
+
+test("pages: Compare says it in words, and names the bad night behind it", function()
+    open(badNight())
+    Dashboard:goTo("advanced")
+    Advanced:compare()
+    local text = Env.paint()
+    has(text, "Includes one unusual sleep")
+    has(text, "lost 16%")
+    Env.closeAll()
+end)
+
+test("pages: no page tells you to tap", function()
+    for _, store in ipairs({ (newStore()), manyDays(1), manyDays(30), (badNight()) }) do
+        local prefs = {}
+        open(store, prefs)
+        for _, p in ipairs(allPages(store, prefs)) do
+            p[2]()
+            local said = Env.paint():match("[^\n]*%f[%a][Tt]ap%f[%A][^\n]*")
+            if said then error(p[1] .. ": " .. said, 0) end
+        end
+        local state = open(store, prefs)
+        state.enabled = false
+        Dashboard:goTo("overview")
+        has(Env.paint(), "Turn on")
+    end
+    Env.closeAll()
+end)
+
+test("text: when a sleep was", function()
+    local function at(day, hour) return os.time{ year = 2026, month = 9, day = day, hour = hour } end
+    local now = Env.now
+    Env.now = at(23, 9) -- a Wednesday
+    for _, c in ipairs({ { 22, 23, "last night" }, { 23, 1, "last night" }, { 22, 13, "yesterday" }, { 23, 7, "today" },
+                         { 21, 22, "on Monday night" }, { 22, 2, "on Monday night" }, { 20, 14, "on Sunday" } }) do
+        same(Text.when(at(c[1], c[2])), c[3])
+    end
+    Env.now = now
+    same(Text.hours(48 * HOUR), "48 h")
+    same(Text.hours(40 * 60), "40 min")
 end)
 
 test("pages: recording can be switched on again from the first page", function()
@@ -797,6 +903,23 @@ local function chargesOf(list)
     end
     return store, at
 end
+
+test("pages: Level's marker is there from the start, and a tap moves it", function()
+    local store = manyDays(30)
+    for _, days in ipairs({ 1, 7, 30, 365, "charge" }) do
+        open(days == "charge" and chargesOf{ { used = 40 } } or store, { level_days = days })
+        Dashboard:goTo("level")
+        local text, page = Env.paint()
+        has(text, "Now: ")
+        local chart
+        for _, p in ipairs(page.pages[1]) do
+            if not chart and p.h > 300 and p.block.tap then chart = p end
+        end
+        chart.block.tap(page, chart.w / 2, 10, chart.w)
+        assert(not Env.paint():find("Now: ", 1, true), "still at the latest reading")
+        Env.closeAll()
+    end
+end)
 
 test("pages: Charge shows the last charge, however little was used since", function()
     for _, used in ipairs({ 2, 40 }) do

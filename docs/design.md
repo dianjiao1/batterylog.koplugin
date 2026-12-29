@@ -50,7 +50,7 @@ of the number itself. *Used per hour* in *Overview* is the exception: it appears
 
 **What light and Wi-Fi add.** The plugin compares like with like over the last 60 days: bright and dim reading with
 Wi-Fi in the same state, then Wi-Fi on and off at the same light. It needs about 2 hours of reading on each side.
-The bars on *Causes* are plain averages, so the two can differ.
+This is the sentence at the top of *Causes*. The bars below it are plain averages, so the two can differ.
 
 **Unusual sleeps.** A sleep is unusual if it cost more than 2.5 times what yours usually do, and at least 3% more.
 The plugin needs 5 sleeps of 3 hours or longer to know what is usual. It blames Wi-Fi when Wi-Fi's processes
@@ -78,6 +78,25 @@ nothing is lost without color. The plugin brings its own fonts and icons.
 
 **Overview never changes shape.** Every part keeps its place and size, and shows a dash until it has a value. In an
 earlier version parts came and went, which was confusing. Now only the line under the battery changes.
+
+**A warning goes away once you have opened it.** Overview keeps the end time of the last unusual sleep you opened, and
+warns only about newer ones. *Asleep* still marks them all.
+
+**Looks tell you what a tap does,** so no page has to say "tap here":
+
+| You see | A tap |
+|---|---|
+| A chevron `›` | Opens a page |
+| Joined boxes, one of them black | Changes what this page shows |
+| A box with an arrow down | Opens a list of choices |
+| A single box | Does what it says, at once |
+| A line with a ring on the *Level* chart | Moves the line to where you tapped |
+
+The line starts at the latest reading, so you see it before you tap. You can't drag it: e-ink is too slow to follow
+a finger, and a tap does the same.
+
+**The *Reading* figure opens *Causes* on *While reading*,** even if you last looked at *Everything* there.
+Otherwise the bars wouldn't match the figure you tapped.
 
 **Times of charges are never guessed.** *Level* gives the time you plugged in or unplugged only if the plugin got
 the event. If KOReader was closed, or the device slept through it, the chart shows the rise without a time. Labels

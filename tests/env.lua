@@ -155,7 +155,7 @@ local function note(what, text, x, y) table.insert(Env.drawn, { what = what, tex
 provide("ui/widget/textboxwidget", { new = function(_, t)
     local lines = 0
     for line in (t.text .. "\n"):gmatch("(.-)\n") do lines = lines + math.max(1, math.ceil(#line * 14 / t.width)) end
-    return { getSize = function() return { w = t.width, h = lines * 34 } end, getLineHeight = function() return 34 end,
+    return { getSize = function() return { w = t.width, h = lines * 34 } end,
              free = function() end, paintTo = function(_, _bb, x, y) note("text", t.text, x, y) end }
 end })
 

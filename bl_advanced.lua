@@ -19,9 +19,9 @@ local Advanced = {}
 local STYLED = {}
 for __, mode in ipairs(Analysis.MODES) do STYLED[mode] = true end
 
--- A group's rate with its error; none is the text for no group.
-local function rateCell(caption, g, none)
-    if not g then return { caption = caption, figure = "–", detail = none } end
+-- A group's rate with its error.
+local function rateCell(caption, g)
+    if not g then return { caption = caption, figure = "–", detail = _("nothing recorded") } end
     return { caption = caption, figure = string.format("%.2f", g.rate), unit = "%/h",
              detail = T(_("± %1, over %2"), string.format("%.2f", g.err), Text.duration(g.secs)) }
 end
@@ -75,28 +75,32 @@ function Advanced:explore(setup)
             rebuild()
         end
         undo = #drills > 0 and undo or nil
-        local sorts = { name = "rate", rate = "total", total = "name" }
-        local sort_names = { name = _("Sort: name"), rate = _("Sort: rate"), total = _("Sort: total") }
+        local function set(key, value)
+            return function()
+                s[key] = value
+                rebuild()
+            end
+        end
+        local function option(text, key, value, current)
+            return { text = text, selected = value == current, tap = value ~= current and set(key, value) }
+        end
+        local sort, held, group = s.sort or "name", 0, Analysis.dimension(s.by1).label
+        if s.by2 then group = group .. ", " .. Analysis.dimension(s.by2).label end
+        for __ in pairs(s.filters) do held = held + 1 end
+        local period, show = Dashboard.periodLabel(s.days, true), by_total and "total" or "rate"
         local blocks = {
-            Block.segments{ { text = _("Group by"), tap = function() self:chooseGroups(s, rebuild) end },
-                           { text = _("Hold"), tap = function() self:chooseHeld(s, rebuild) end },
-                           { text = _("Period"), tap = function()
+            Block.segments({ { list = true, text = T(_("Group: %1"), group), short = group,
+                               tap = function() self:chooseGroups(s, rebuild) end },
+                           { list = true, text = held > 0 and T(_("Hold: %1 set"), held) or _("Hold: nothing"), short = _("Hold"),
+                               tap = function() self:chooseHeld(s, rebuild) end },
+                           { list = true, text = T(_("Period: %1"), period), short = period, tap = function()
                                local options = {}
                                for i, p in ipairs(Dashboard.PERIODS) do options[i] = { value = p.days, label = p.label } end
-                               choose(_("Period"), options, s.days, function(v)
-                                   s.days = v
-                                   rebuild()
-                               end)
-                           end } },
-            Block.segments{ { text = sort_names[s.sort or "name"], tap = function()
-                               s.sort = sorts[s.sort or "name"]
-                               rebuild()
-                           end },
-                           { text = by_total and _("Show: total used") or _("Show: rate"), tap = function()
-                               s.show = not by_total and "total" or "rate"
-                               rebuild()
-                           end },
-                           undo and { text = "‹ " .. _("Back"), tap = undo } or nil },
+                               choose(_("Period"), options, s.days, function(v) set("days", v)() end)
+                           end } }, nil, true),
+            Block.segments({ option(_("Name"), "sort", "name", sort), option(_("Rate"), "sort", "rate", sort),
+                             option(_("Total"), "sort", "total", sort) }, _("Sort"), true),
+            Block.segments({ option(_("Rate"), "show", "rate", show), option(_("Total used"), "show", "total", show) }, _("Show")),
             Block.text((next(s.filters) and T(_("Only: %1."), Text.held(s.filters)) .. " " or "")
                 .. (#groups > 0 and T(_("%1 used over %2."), Text.percent(total_drop), Text.duration(total_secs))
                     or _("Nothing recorded for this choice.")), { face = "small", rule = true }),
@@ -125,7 +129,7 @@ function Advanced:explore(setup)
         end
         local title = Analysis.dimension(s.by1).label
         if s.by2 then title = title .. " × " .. Analysis.dimension(s.by2).label end
-        return { title = title, subtitle = Dashboard.periodLabel(s.days), blocks = blocks, back = undo, undo = undo,
+        return { title = title, blocks = blocks, back = undo, undo = undo,
                  menu = function() self:exploreMenu(s, rebuild) end }
     end)
 end
@@ -218,15 +222,17 @@ end
 
 function Advanced:compare()
     local days = 7
+    local sleeps -- the same for either choice
     return open(function()
         local now = os.time()
+        local middle = now - days * 86400
         local function side(since, till)
             local t = Analysis.totals(self.store, since, till)
             t.reading = Analysis.total(self.store, { since = since, till = till,
                 filters = Analysis.reading() })
             return t
         end
-        local new, old = side(now - days * 86400), side(now - 2 * days * 86400, now - days * 86400)
+        local new, old = side(middle, now), side(middle - days * 86400, middle)
         local cells = {}
         for i, d in ipairs({ 7, 30 }) do
             cells[i] = { text = T(_("%1 days"), d), selected = d == days, tap = d ~= days and function(page)
@@ -235,23 +241,48 @@ function Advanced:compare()
             end }
         end
         local blocks = { Block.segments(cells) }
-        for __, m in ipairs({ { "awake", _("Awake, all use") }, { "reading", _("Reading") }, { "sleep", _("Asleep") },
+        -- one bad night can be the whole difference, in either period
+        local function unusualSleeps(since, till, one, several)
+            local n, worst = 0, nil
+            for __, s in ipairs(sleeps) do
+                if s.unusual and s.end_ts > since and s.end_ts <= till then
+                    n = n + 1
+                    if not worst or s.drop > worst.drop then worst = s end
+                end
+            end
+            if not worst then return end
+            local sub = T(_("%1 · lost %2, usually %3"), Text.day(worst.start_ts), Text.lost(worst.drop) .. "%", Text.usual(worst.usual))
+            blocks[#blocks + 1] = Block.row{ mark = true, text = n == 1 and one or T(several, n),
+                sub = n == 1 and sub or T(_("The worst: %1"), sub),
+                tap = function() Dashboard:sleepPage(worst) end }
+        end
+        for __, m in ipairs({ { "reading", _("Reading") }, { "sleep", _("Asleep") }, { "awake", _("Awake, all use") },
                               { "closed", _("Outside KOReader") } }) do
             local a, b = old[m[1]], new[m[1]]
             if a or b then
-                local change = { caption = _("Change"), figure = "–" }
+                local verdict, rates, basis
                 if a and b then
                     local diff, err = b.rate - a.rate, math.sqrt(a.err * a.err + b.err * b.err)
-                    change.figure, change.unit = string.format("%+.2f", diff), "%/h"
-                    change.detail = string.format("± %.2f, ", err)
-                        .. (not (a.solid and b.solid) and _("too little data")
-                            or math.abs(diff) <= err and _("no clear change")
-                            or diff > 0 and _("more") or _("less"))
+                    verdict = not (a.solid and b.solid) and _("Too little data to say")
+                        or math.abs(diff) <= err and _("No clear change")
+                        or diff > 0 and _("Uses more than before") or _("Uses less than before")
+                    rates = T(_("%1 before, %2 now, in % an hour"), string.format("%.2f", a.rate), string.format("%.2f", b.rate))
+                    basis = T(_("Change %1 · from %2 before, %3 now"),
+                        (string.format("%+.2f ± %.2f", diff, err):gsub("^%-", "−")), Text.hours(a.secs), Text.hours(b.secs))
+                else
+                    local g = a or b
+                    verdict = _("Nothing to compare it with")
+                    rates = T(a and _("%1 before, in % an hour") or _("%1 now, in % an hour"), string.format("%.2f", g.rate))
+                    basis = T(_("± %1 · from %2"), string.format("%.2f", g.err), Text.hours(g.secs))
                 end
                 blocks[#blocks + 1] = Block.band(m[2])
-                blocks[#blocks + 1] = Block.cells({ rateCell(_("Before"), a, _("none recorded")),
-                                                      rateCell(_("Now"), b, _("none recorded")), change },
-                    { size = "compact", last = true })
+                blocks[#blocks + 1] = Block.statement{ { verdict, "row" }, { rates }, { basis } }
+                if m[1] == "sleep" then
+                    sleeps = sleeps or Analysis.sleeps(self.store, Dashboard.since(60))
+                    unusualSleeps(middle, now, _("Includes one unusual sleep"), _("Includes %1 unusual sleeps"))
+                    unusualSleeps(middle - days * 86400, middle, _("One unusual sleep in the period before"),
+                        _("%1 unusual sleeps in the period before"))
+                end
             end
         end
         if #blocks == 1 then blocks[2] = Block.text(_("Nothing recorded yet.")) end
@@ -356,7 +387,7 @@ function Advanced:show(dashboard)
         }
         local cells = {}
         for i, mode in ipairs(Analysis.MODES) do
-            cells[i] = rateCell(Analysis.valueName("mode", mode), week[mode], _("nothing recorded"))
+            cells[i] = rateCell(Analysis.valueName("mode", mode), week[mode])
         end
         blocks[#blocks + 1] = Block.cells(cells, { size = "compact", last = true })
         return { title = _("Advanced"), blocks = blocks }
