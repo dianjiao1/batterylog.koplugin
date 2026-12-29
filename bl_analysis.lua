@@ -386,10 +386,34 @@ function Analysis.sortSleeps(sleeps, most)
     end)
 end
 
+--- Every time it was charging between from and to, oldest first: { start_ts,
+--  level_from, level_to, last (interval id), plugged, unplugged }. The last two
+--  are when the cable went in and out. They are nil if nobody saw it:
+--  KOReader was closed, or the device slept through it.
+function Analysis.charges(store, from, to)
+    local list, c = {}, nil
+    store:each(string.format([[
+        SELECT id, start_ts, end_ts, batt_start, batt_end, (SELECT reason FROM samples WHERE id = i.id),
+               (SELECT reason FROM samples WHERE id = i.id + 1)
+        FROM intervals i WHERE charging = 1 AND %s ORDER BY id]], between(from, to)), function(v)
+        local id, began, ended, began_by, ended_by = v[1], v[2], v[3], v[6], v[7]
+        if not c or id ~= c.last + 1 then
+            c = { start_ts = began, level_from = v[4], plugged = began_by == "charging" and began or nil }
+            list[#list + 1] = c
+        end
+        c.last, c.level_to = id, v[5]
+        -- the kernel may go on saying "charging" for a moment after the event
+        if ended_by == "unplugged" then c.unplugged = ended
+        elseif ended_by == "charging" then c.unplugged = nil end
+    end)
+    return list
+end
+
 --- From unplugging to plugging in again, newest first: { start_ts, end_ts,
 --  level_from, level_to, awake (seconds), full_days (days from 100% to 0),
---  current (not plugged in since) }.
-function Analysis.cycles(store)
+--  current (not plugged in since), first (interval id) }. Those that used less
+--  than 5% are left out; with newest, the newest is there all the same.
+function Analysis.cycles(store, newest)
     -- those that are over are kept, so only what came after them is looked at
     local list = store:query("SELECT * FROM cycles ORDER BY first")
     local last, kept = list[#list], #list
@@ -423,7 +447,7 @@ function Analysis.cycles(store)
         local drop, days = c.drop_sum, (c.end_ts - c.start_ts) / DAY
         c.current = i == #list and c.plugged ~= 1
         c.full_days = drop >= 20 and days * 100 / drop or nil
-        if drop >= 5 then result[#result + 1] = c end
+        if drop >= 5 or (newest and i == #list) then result[#result + 1] = c end
     end
     return result
 end

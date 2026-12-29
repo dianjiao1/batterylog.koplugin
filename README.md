@@ -80,13 +80,21 @@ and off at the same light level. Below the bars, the plugin says what each one a
 
 **Days** shows a week at a time and splits each day into use and sleep. Tap a day for its timeline. Earlier weeks
 are listed below; tap one to open it. **Level** draws the battery level itself; tap the line for the exact time
-and percentage.
+and percentage. It also shows when you plugged the device in and unplugged it.
 
 <p>
 <img src="screenshots/days.png" width="260" alt="Battery used each day, split into in use and asleep">
 <img src="screenshots/day.png" width="260" alt="One day: level chart, state strip and a list of what happened">
 <img src="screenshots/level.png" width="260" alt="Battery level over 24 hours, with a tapped moment: 14:26, 65%, asleep">
 </p>
+
+### "How long has this charge lasted?"
+
+Choose **Charge** in **Level**. The chart starts when you last plugged the device in. Below it you see how long ago
+you unplugged it and what it has used since. Once it has used 20%, you also see how long a full charge would last.
+The arrow goes back to earlier charges.
+
+<img src="screenshots/level-charge.png" width="260" alt="Plugged in 18:42 at 20%, unplugged 21:42. 5 days since then, used 53%; a full charge lasts 9.5 days">
 
 ### "Did that update make it worse?"
 
@@ -104,7 +112,7 @@ light.
 
 <p>
 <img src="screenshots/cycles.png" width="260" alt="Charge cycles, each with how long a full charge would last">
-<img src="screenshots/level-30-days.png" width="260" alt="Battery level over 30 days, with a mark at each charge">
+<img src="screenshots/level-30-days.png" width="260" alt="Battery level over 30 days, with the times of each charge">
 </p>
 
 ### "I have my own question"

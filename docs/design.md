@@ -79,6 +79,10 @@ nothing is lost without color. The plugin brings its own fonts and icons.
 **Overview never changes shape.** Every part keeps its place and size, and shows a dash until it has a value. In an
 earlier version parts came and went, which was confusing. Now only the line under the battery changes.
 
+**Times of charges are never guessed.** *Level* gives the time you plugged in or unplugged only if the plugin got
+the event. If KOReader was closed, or the device slept through it, the chart shows the rise without a time. Labels
+that would overlap each other or the line are left out, the oldest first. *Year* has none.
+
 **No period is longer than a year,** so no page slows down as records pile up. You can still page back to the
 beginning in *Level* and *Days*, and *Charge cycles* and the export include everything.
 

@@ -112,6 +112,7 @@ local function allPages(store, prefs)
             Advanced:explore{ by1 = "brightness", by2 = "wifi", days = p.days, filters = {} }
         end)
     end
+    page("level, one charge", function() prefs.level_days = "charge" Dashboard:goTo("level") end)
     page("one day", function() Dashboard:dayPage(Text.dayStart(Env.now, -30)) end)
     page("wi-fi", function() Dashboard:costPage("wifi") end)
     page("explore by hour", function() Advanced:explore{ by1 = "hour", days = 30, filters = {} } end)
@@ -507,6 +508,40 @@ test("cycles: looking often along the way gives the same as looking once", funct
     same(cycleList(fill(true)), once, "cycles")
 end)
 
+test("charges: when the cable went in and out is known only if it was seen", function()
+    local store, at, row = history(NOW - 10 * DAY)
+    local t0 = row.ts
+    at(0, "start", { batt = 50 })
+    at(HOUR, "charging", { charging = 1 })                      -- 1: seen, both
+    at(HOUR, "tick", { batt = 80 })
+    at(HOUR, "unplugged", { charging = 0, batt = 90 })
+    at(HOUR, "suspend", { mode = "sleep", batt = 60 })
+    at(8 * HOUR, "resume", { mode = "awake", charging = 1, batt = 70 }) -- 2: plugged in asleep
+    at(HOUR, "unplugged", { charging = 0, batt = 80 })
+    at(HOUR, "exit", { mode = "closed", batt = 40 })
+    at(5 * HOUR, "start", { mode = "awake", batt = 100 })       -- 3: charged while KOReader was closed
+    at(HOUR, "charging", { batt = 95 })                         -- 4: the kernel is late, both times
+    at(60, "tick", { charging = 1, batt = 95 })
+    at(HOUR, "unplugged", { batt = 100 })
+    at(120, "tick", { charging = 0 })
+    at(HOUR, "tick", { batt = 98 })
+    local list = Analysis.charges(store, 0, NOW)
+    same(#list, 4)
+    local function hours(ts) return ts and (ts - t0) / HOUR end
+    same(hours(list[1].plugged), 1)
+    same(hours(list[1].unplugged), 3)
+    same(list[1].level_from, 50)
+    same(list[1].level_to, 90)
+    same(list[2].plugged, nil)
+    same(hours(list[2].unplugged), 13)
+    same(list[3].plugged, nil)
+    same(list[3].unplugged, nil)
+    same(hours(list[4].plugged), 20)
+    near(hours(list[4].unplugged), 21 + 1 / 60, "late kernel", 0.001)
+    -- a period has only its own
+    same(#Analysis.charges(store, t0 + 4 * HOUR, t0 + 14 * HOUR), 1)
+end)
+
 test("timeline: joined up for a long chart, it still adds up", function()
     local store = years(1)
     local from = NOW - 200 * DAY
@@ -746,6 +781,150 @@ test("pages: earlier weeks and years can still be reached", function()
         same(back, tab == "days" and 60 or 4, tab .. ": steps back") -- a minute over four years, so four and a bit
     end
     Env.closeAll()
+end)
+
+-- for each of the list: 3 hours of charging to 100%, then `used` percent at 2 hours each; ends now
+local function chargesOf(list)
+    local total = 0
+    for _, c in ipairs(list) do total = total + 3 * HOUR + c.used * 2 * HOUR end
+    local store, at, row = history(NOW - total - 10 * HOUR)
+    at(0, "start", { batt = 30 })
+    at(10 * HOUR, "tick", { batt = 20 })
+    for _, c in ipairs(list) do
+        at(0, "charging", { charging = 1 })
+        at(3 * HOUR, "unplugged", { charging = 0, batt = 100 })
+        for _ = 1, c.used do at(2 * HOUR, "tick", { batt = row.batt - 1 }) end
+    end
+    return store, at
+end
+
+test("pages: Charge shows the last charge, however little was used since", function()
+    for _, used in ipairs({ 2, 40 }) do
+        open(chargesOf{ { used = 60 }, { used = used } }, { level_days = "charge" }, 100 - used)
+        Dashboard:goTo("level")
+        local text = Env.paint()
+        local unplugged = NOW - used * 2 * HOUR
+        has(text, "Since " .. Text.date(unplugged))
+        has(text, "Unplugged " .. Text.time(unplugged))
+        has(text, "Plugged in " .. Text.time(unplugged - 3 * HOUR) .. ", 40%")
+        has(text, Text.duration(used * 2 * HOUR) .. " since you unplugged it.")
+        same(text:find("a full charge lasts", 1, true) ~= nil, used >= 20, "says how long a full one lasts")
+        local figure
+        for i, d in ipairs(Env.drawn) do if d.text == "Used" then figure = Env.drawn[i + 1].text break end end
+        same(figure, tostring(used), "used since unplugging")
+        Env.closeAll()
+    end
+end)
+
+test("pages: Charge says when it was plugged in, also if it went to sleep that second", function()
+    local store, at, row = history(NOW - 40 * HOUR)
+    at(0, "start", { batt = 40 })
+    at(10 * HOUR, "charging", { batt = 30, charging = 1 })
+    local plugged = row.ts
+    at(0, "suspend", { mode = "sleep" })
+    at(3 * HOUR, "resume", { mode = "awake", batt = 100 })
+    at(0, "unplugged", { charging = 0 })
+    at(27 * HOUR, "tick", { batt = 80 })
+    open(store, { level_days = "charge" })
+    Dashboard:goTo("level")
+    has(Env.paint(), "Plugged in " .. Text.time(plugged) .. ", 30%")
+    Env.closeAll()
+end)
+
+test("pages: Charge pages back through the same charges as Charge cycles", function()
+    local store = years(1)
+    open(store, { level_days = "charge" })
+    Dashboard:goTo("level")
+    local cycles = Analysis.cycles(store, true)
+    assert(#cycles > 5, "too few to say anything")
+    for i, c in ipairs(cycles) do
+        local text, page = Env.paint()
+        if i > 1 then has(text, Text.date(c.start_ts) .. " – " .. Text.date(c.end_ts)) end
+        same(page.def.back ~= nil, i < #cycles, "a charge before number " .. i)
+        same(page.def.forward ~= nil, i > 1, "a charge after number " .. i)
+        if page.def.back then page.def.back(page) end
+    end
+    Env.closeAll()
+end)
+
+test("pages: Charge while it is plugged in, before any charge, and with nothing recorded", function()
+    local store, at = chargesOf{ { used = 60 } }
+    at(0, "charging", { charging = 1 })
+    Env.now = NOW + HOUR
+    at(HOUR, "tick", { batt = 60 })
+    open(store, { level_days = "charge" })
+    Dashboard:goTo("level")
+    has(Env.paint(), "Lasted 5 days.")
+    Env.now = NOW
+
+    local fresh, go = history(NOW - 5 * HOUR)
+    go(0, "start")
+    go(5 * HOUR, "tick", { batt = 90 })
+    open(fresh, { level_days = "charge" })
+    Dashboard:goTo("level")
+    local text = Env.paint()
+    has(text, "5 h since recording began.")
+    assert(not text:find("lugged", 1, true), "a charge nobody saw")
+
+    open(history(NOW), { level_days = "charge" })
+    Dashboard:goTo("level")
+    has(Env.paint(), "Nothing was recorded")
+    Env.closeAll()
+end)
+
+test("pages: a charge after months in a dock, or of over a year, still gives a chart that can be read", function()
+    local store, at = history(NOW - 90 * DAY)
+    at(0, "start", { batt = 50 })
+    at(60, "charging", { charging = 1 })
+    for _ = 1, 88 do at(DAY, "tick", { batt = 100 }) end
+    at(60, "unplugged", { charging = 0 })
+    at(DAY, "tick", { batt = 90 })
+    open(store, { level_days = "charge" })
+    local from, to
+    local Block = require("bl_page").Block
+    local level = Block.level
+    Block.level = function(c) from, to = c.from, c.to return level(c) end
+    local ok, err = pcall(function()
+        Dashboard:goTo("level")
+        assert(to - from < 4 * DAY, "the dock takes up " .. (to - from) / DAY .. " days")
+        Env.now = NOW + 3 * 365 * DAY
+        Dashboard:goTo("level")
+        assert(to - from <= 366 * DAY, "over a year")
+    end)
+    Block.level = level
+    Env.closeAll()
+    if not ok then error(err, 0) end
+end)
+
+test("pages: times of charges never overlap, and the newest one stays", function()
+    local many = {}
+    for i = 1, 40 do many[i] = { used = 3 + i % 5 } end -- charged twice a day
+    local store = chargesOf(many)
+    local last = NOW - many[#many].used * 2 * HOUR
+    for _, size in ipairs({ { 1072, 1448 }, { 1448, 1072 }, { 758, 1024 } }) do
+        Env.w, Env.h = size[1], size[2]
+        for _, days in ipairs({ 1, 7, 30, "charge", 365 }) do
+            open(store, { level_days = days })
+            Dashboard:goTo("level")
+            Env.paint()
+            local times, newest = {}, false
+            for _, d in ipairs(Env.drawn) do
+                -- "12 Dec 21:30" over the chart, "18:30" by the line; the axis of a day begins its times with a weekday
+                if d.text and (d.text:match("^%d+ %a+ %d+:%d+$") or d.text:match("lugged .*%d+:%d+")) then times[#times + 1] = d end
+                if d.text and d.text:find(Text.time(last), 1, true) and d.text ~= Text.time(last) then newest = true end
+            end
+            local where = days .. " days at " .. size[1]
+            if days == 365 then same(#times, 0, where)
+            else assert(newest, where .. ": the newest is missing") end
+            for i, a in ipairs(times) do
+                for j = i + 1, #times do
+                    local b = times[j]
+                    assert(a.y ~= b.y or a.x + #a.text * 13 <= b.x or b.x + #b.text * 13 <= a.x, where .. ": " .. a.text .. " on " .. b.text)
+                end
+            end
+            Env.closeAll()
+        end
+    end
 end)
 
 test("pages: a period of 'all time' chosen in an older version becomes a year", function()

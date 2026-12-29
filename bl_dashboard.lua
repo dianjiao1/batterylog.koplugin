@@ -34,10 +34,14 @@ function Dashboard.periodLabel(days)
     end
 end
 
---- Choice of period; skip leaves one out, label names the choice.
-function Dashboard.periodButtons(current, on_choose, skip, label)
-    local cells = {}
-    for __, p in ipairs(Dashboard.PERIODS) do
+-- the level chart's own period: from the last charge until now
+local CHARGE = { days = "charge", short = _("Charge") }
+
+--- Choice of period; skip leaves one out, label names the choice, extra goes first.
+function Dashboard.periodButtons(current, on_choose, skip, label, extra)
+    local cells, periods = {}, { extra }
+    for __, p in ipairs(Dashboard.PERIODS) do periods[#periods + 1] = p end
+    for __, p in ipairs(periods) do
         if p.days ~= skip then
             cells[#cells + 1] = { text = p.short, selected = p.days == current,
                                   tap = p.days ~= current and function(page) on_choose(p.days, page) end }
@@ -168,19 +172,72 @@ local function describe(timeline, ts)
     end
 end
 
+-- what is said about a charge, below its chart
+local function chargeNews(cycle, charge)
+    local lasted = Text.duration(math.max(0, cycle.end_ts - cycle.start_ts))
+    local text = T(not cycle.current and _("Lasted %1.") or charge and _("%1 since you unplugged it.")
+        or _("%1 since recording began."), lasted)
+    if cycle.full_days then
+        text = text .. " " .. T(_("At this pace, a full charge lasts %1."), Text.duration(cycle.full_days * DAY))
+    end
+    return text .. "\n" .. _("Tap the chart for details.")
+end
+
+-- when the cable went in and out, for the chart; in words if it shows one charge
+local function chargeMarks(charges, from, to, words)
+    local marks = {}
+    local function mark(ts, level, above, long, short)
+        if not ts or not level or ts < from or ts > to then return end
+        marks[#marks + 1] = { ts = ts, level = level, above = above, beside = words,
+            text = T(words and long or short, Text.time(ts), Text.percent(level), Text.shortDate(ts)) }
+    end
+    for __, c in ipairs(charges) do
+        mark(c.plugged, c.level_from, false, _("Plugged in %1, %2"), "%1")
+        mark(c.unplugged, c.level_to, true, _("Unplugged %1"), "%3 %1")
+    end
+    return marks
+end
+
 function Dashboard:levelPage()
     local prefs = self.prefs
     local days, back = prefs.level_days or 1, 0
-    local timeline, totals, from, to, selected
+    local timeline, totals, from, to, selected, marks
+    local cycles, cycle, charge -- with CHARGE: all of them, the one shown, and the charging before it
     local first = Analysis.firstTime(self.store)
+    local function loadCharge()
+        cycles = cycles or Analysis.cycles(self.store, true)
+        cycle, charge = cycles[back + 1], nil
+        if not cycle then -- never been off the charger
+            to = os.time()
+            from = to - DAY
+            totals, marks = {}, {}
+            return
+        end
+        local began, longest = cycle.start_ts, YEAR * DAY
+        local finish = back == 0 and os.time() or cycle.end_ts
+        local charges = Analysis.charges(self.store, began - DAY, math.min(math.max(finish, began + 60), began + longest))
+        for __, c in ipairs(charges) do
+            if c.last == cycle.first - 1 then charge = c end
+        end
+        -- not the days it may have spent in a dock before
+        from = charge and math.max(charge.start_ts, began - DAY) or began
+        to = math.min(math.max(finish, from + 60), from + longest)
+        totals = Analysis.totals(self.store, began, math.min(cycle.end_ts, to))
+        marks = chargeMarks(charges, from, to, true)
+    end
     local function load()
         selected = nil
-        to = os.time() - back * days * DAY
-        from = to - days * DAY
-        -- no empty months before the first record
-        if days == YEAR and back == 0 and first then from = math.max(from, math.min(first, to - DAY)) end
-        timeline = Analysis.timeline(self.store, from, to, days > 7 and (to - from) / 1000 or nil)
-        totals = Analysis.totals(self.store, from, to)
+        if days == CHARGE.days then loadCharge()
+        else
+            to = os.time() - back * days * DAY
+            from = to - days * DAY
+            -- no empty months before the first record
+            if days == YEAR and back == 0 and first then from = math.max(from, math.min(first, to - DAY)) end
+            totals = Analysis.totals(self.store, from, to)
+            -- over a year they would only be in each other's way
+            marks = days < YEAR and chargeMarks(Analysis.charges(self.store, from, to), from, to) or {}
+        end
+        timeline = Analysis.timeline(self.store, from, to, to - from > 7 * DAY and (to - from) / 1000 or nil)
     end
     load()
     return self:tab("level", function()
@@ -191,24 +248,33 @@ function Dashboard:levelPage()
                 page:rebuild()
             end
         end
-        local older = first and from > first and move(1) or nil
+        local by_charge = days == CHARGE.days
+        local more
+        if by_charge then more = cycles[back + 2] else more = first and from > first end
+        local older = more and move(1) or nil
         local newer = back > 0 and move(-1) or nil
         local strip = to - from <= 2 * DAY
         local hint = _("Tap the chart for details.")
-        if first and first > from + (to - from) / 50 then
+        local title
+        if by_charge then
+            title = not cycle and _("Since the last charge")
+                or back == 0 and T(_("Since %1"), Text.date(cycle.start_ts))
+                or Text.date(cycle.start_ts) .. " – " .. Text.date(cycle.end_ts)
+            if cycle then hint = chargeNews(cycle, charge) end
+        elseif first and first > from + (to - from) / 50 then
             hint = hint .. " " .. T(_("Recording began %1."), Text.date(first))
         end
         local blocks = { self.periodButtons(days, function(value, page)
             days, back, prefs.level_days = value, 0, value
             load()
             page:rebuild()
-        end),
+        end, nil, nil, CHARGE),
             Block.pager{ prev = older, next = newer,
-                text = back == 0 and self.periodLabel(days)
+                text = title or back == 0 and self.periodLabel(days)
                     or days == YEAR and Text.month(from) .. " – " .. Text.month(to)
                     or Text.date(from) .. " – " .. Text.date(to) } }
         local chart = Block.level{ timeline = timeline, from = from, to = to, selected = selected, strip = strip,
-            now = back == 0,
+            now = back == 0, marks = marks,
             on_tap = function(ts, page)
                 selected = ts
                 page:rebuild(true)
@@ -381,7 +447,7 @@ function Dashboard:daysPage()
             items = {}
             for i, w in ipairs(weeks) do
                 local to = WEEKS - i
-                items[i] = { label = os.date("%d %b", w.from):gsub("^0", ""), empty = w.n == 0, current = to == back,
+                items[i] = { label = Text.shortDate(w.from), empty = w.n == 0, current = to == back,
                              value = w.n > 0 and Text.percent(w.drop / w.n) or nil,
                              parts = most > 0 and w.n > 0 and { { w.drop / w.n / most, to == back and "awake" or "other" } } or nil,
                              tap = w.n > 0 and to ~= back and go(to) or nil }

@@ -390,7 +390,9 @@ end
 --- Battery level over time with a band below for how the time was spent.
 -- c: timeline (Analysis.timeline), from, to, min (height), strip (show the band; without
 -- it only charges are marked there), selected (time), now (a dot at the end of
--- the line), tap(page), or on_tap(time, page)
+-- the line), marks (moments on the line, oldest first: { ts, level, text, above:
+-- over the chart, or else by the line, beside: start to the right of it }; a
+-- text that has no room is left out), tap(page), or on_tap(time, page)
 function Block.level(c)
     local block = { stretch = true, tap = c.tap }
     local function edges(x, w)
@@ -400,7 +402,8 @@ function Block.level(c)
     function block.height() return px(c.min or 230) end
     function block.paint(bb, x, y, w, h, page)
         local left, plot_w = edges(x, w)
-        local top, bottom = y + px(18), y + h - px(66)
+        local marks = c.marks or {}
+        local top, bottom = y + px(#marks > 0 and 30 or 18), y + h - px(66)
         local span = math.max(1, c.to - c.from)
         local function tx(ts) return left + math.floor((math.max(c.from, math.min(c.to, ts)) - c.from) * plot_w / span) end
         local function ly(level) return bottom - math.floor(level * (bottom - top) / 100) end
@@ -445,7 +448,7 @@ function Block.level(c)
             end
         end
         -- the line itself; nothing is drawn across time that isn't known
-        local thick, end_x, end_y = px(2.5), nil, nil
+        local thick, line, end_x, end_y = px(2.5), {}, nil, nil
         for __, r in ipairs(c.timeline) do
             if r.state ~= "off" and r.state ~= "unknown" and r.end_ts > r.start_ts then
                 local s, e = math.max(r.start_ts, c.from), math.min(r.end_ts, c.to)
@@ -454,6 +457,7 @@ function Block.level(c)
                 local y0 = ly(r.batt_start + slope * (s - r.start_ts))
                 local y1 = ly(r.batt_start + slope * (e - r.start_ts))
                 end_x, end_y = x1, y1
+                line[#line + 1] = { x0, y0, x1, y1 }
                 local steps = math.max(1, x1 - x0, math.abs(y1 - y0))
                 for i = 0, steps, math.max(1, thick - 1) do
                     bb:paintRect(math.min(x0 + math.floor((x1 - x0) * i / steps), left + plot_w - thick),
@@ -461,6 +465,40 @@ function Block.level(c)
                         Draw.ink)
                 end
             end
+        end
+        -- does the line run through this box?
+        local function crossed(x0, y0, x1, y1)
+            for __, s in ipairs(line) do
+                local a, ya, b, yb = s[1], s[2], s[3], s[4]
+                if a <= x1 and b >= x0 then
+                    local slope = b > a and (yb - ya) / (b - a) or 0
+                    local from, to = ya + slope * (math.max(a, x0) - a), yb - slope * (b - math.min(b, x1))
+                    if math.min(from, to) <= y1 and math.max(from, to) >= y0 then return true end
+                end
+            end
+        end
+        local taken = {}
+        for i = #marks, 1, -1 do -- the newest first: older ones make room
+            local m = marks[i]
+            local mx, my = tx(m.ts), ly(m.level)
+            local label_w, up, down = Draw.caption(nil, 0, 0, m.text), px(12), px(3)
+            local middle = mx - math.floor(label_w / 2)
+            local places = m.above and { { m.beside and mx or middle, top - px(9) } }
+                or m.beside and { { mx + px(10), my + px(5) }, { mx, my + px(20) } }
+                or { { middle, my + px(20) } }
+            for __, p in ipairs(places) do
+                local x0, base = math.max(left, math.min(p[1], left + plot_w - label_w)), p[2]
+                local x1, fits = x0 + label_w, x0 + label_w <= left + plot_w and base + down < bottom
+                for __, t in ipairs(taken) do
+                    if x0 < t[3] + px(8) and x1 > t[1] - px(8) and base - up < t[4] and base + down > t[2] then fits = false end
+                end
+                if fits and (m.above or not crossed(x0, base - up, x1, base + down)) then
+                    Draw.caption(bb, x0, base, m.text)
+                    taken[#taken + 1] = { x0, base - up, x1, base + down }
+                    break
+                end
+            end
+            bb:paintCircle(math.min(math.max(mx, left + px(1)), left + plot_w - px(3)), my, px(3.5), Draw.ink)
         end
         if c.now and end_x then
             local r = px(5)

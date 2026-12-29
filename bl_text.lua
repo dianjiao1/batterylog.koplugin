@@ -67,6 +67,9 @@ end
 
 function Text.date(ts) return (os.date("%a %d %b", ts):gsub(" 0", " ")) end
 
+--- "3 Dec"
+function Text.shortDate(ts) return (os.date("%d %b", ts):gsub("^0", "")) end
+
 function Text.month(ts) return os.date("%b %Y", ts) end
 
 local function dayStart(ts, add)
