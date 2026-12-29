@@ -31,6 +31,16 @@ local function has(text, part)
     if not text:find(part, 1, true) then error("not on the page: " .. part .. "\n" .. text, 2) end
 end
 
+-- Calls fn(path) with a new folder, which is deleted afterwards.
+local function inFolder(fn)
+    local dir = os.tmpname()
+    os.remove(dir)
+    os.execute("mkdir '" .. dir .. "'")
+    local ok, err = pcall(fn, dir)
+    os.execute("rm -r '" .. dir .. "'")
+    if not ok then error(err, 0) end
+end
+
 local function newStore()
     local path = os.tmpname()
     files[#files + 1] = path
@@ -270,11 +280,8 @@ test("privacy: title-free CSV preserves process and device names and original da
     at(0, "start", { book = "Private" })
     at(60, "tick")
     store.procs[1] = { name = "reader" }
-    local dir = os.tmpname()
-    os.remove(dir)
-    os.execute("mkdir '" .. dir .. "'")
-    local ok, err = pcall(function()
-        Analysis.export(store, dir, "Device", true)
+    inFolder(function(dir)
+        Analysis.export(store, dir, "Device")
         for _, name in ipairs({ "samples", "intervals", "processes" }) do
             local f = assert(io.open(dir .. "/" .. name .. ".csv"))
             local text = f:read("*a")
@@ -285,8 +292,6 @@ test("privacy: title-free CSV preserves process and device names and original da
         end
         same(#store:query("SELECT id FROM samples WHERE book = 'Private'"), 2)
     end)
-    os.execute("rm -r '" .. dir .. "'")
-    if not ok then error(err, 0) end
 end)
 
 test("recorder: quick changes make one row, which keeps the first time and level", function()
@@ -559,11 +564,8 @@ test("export: three files, with every kind of value in its own column", function
     at(0, "start", { book = 'Say "hi", twice', charge_now = 0.5, wifi = 2 })
     at(60, "tick", { batt = 98 })
     table.insert(store.procs, { start_ts = NOW, end_ts = NOW + 60, mode = "awake", name = "a,b", cpu_s = 1.25 })
-    local dir = os.tmpname()
-    os.remove(dir)
-    os.execute("mkdir '" .. dir .. "'")
-    local ok, err = pcall(function()
-        local counts = Analysis.export(store, dir, "Reader, 2")
+    inFolder(function(dir)
+        local counts = Analysis.export(store, dir, "Reader, 2", true)
         same(counts.samples .. " " .. counts.intervals .. " " .. counts.processes, "2 1 1")
         local function read(name)
             local f = assert(io.open(dir .. "/" .. name .. ".csv"))
@@ -589,8 +591,6 @@ test("export: three files, with every kind of value in its own column", function
             if name == "samples" then same(row.charge_now, "0.5") else same(row.drop_pct, "2") end
         end
     end)
-    os.execute("rm -r '" .. dir .. "'")
-    if not ok then error(err, 0) end
 end)
 
 test("store: the view is only written again when it changed", function()
@@ -770,19 +770,15 @@ test("sleeps: weeks in a drawer count, asleep or switched off", function()
 end)
 
 test("cycles: a clock put right on the way doesn't make one of 50 years", function()
-    local function fill(store, at, row)
-        at(0, "start", { charging = 1, batt = 60 })
-        at(600, "unplugged", { charging = 0, batt = 70 })
-        at(1200, "tick")
-        row.ts = NOW - 3 * DAY
-        for i = 1, 3 do
-            at(4 * HOUR, "suspend", { mode = "sleep", batt = 70 - i * 9 })
-            at(19 * HOUR, "resume", { mode = "awake" })
-        end
-        return store
-    end
     local store, at, row = history(3600)
-    fill(store, at, row)
+    at(0, "start", { charging = 1, batt = 60 })
+    at(600, "unplugged", { charging = 0, batt = 70 })
+    at(1200, "tick")
+    row.ts = NOW - 3 * DAY
+    for i = 1, 3 do
+        at(4 * HOUR, "suspend", { mode = "sleep", batt = 70 - i * 9 })
+        at(19 * HOUR, "resume", { mode = "awake" })
+    end
     local days = 69 / 24 + 1200 / DAY
     for _, plugged in ipairs({ false, true }) do
         if plugged then -- it is over, and kept
@@ -1409,7 +1405,7 @@ test("diagnostics: clipped gauge and percentage time leave unknown gaps", functi
     same(c.gauge, HOUR / 2)
     same(c.percent, HOUR)
     same(c.known, 1.5 * HOUR)
-    same(c.missing, 2 * HOUR)
+    same(c.before + c.gaps, 2 * HOUR)
 end)
 
 test("diagnostics: first use keeps the trend axes and explains missing measurements", function()
@@ -2199,12 +2195,12 @@ test("pages: time outside KOReader is named, and has a caption that fits", funct
     local text, page = Env.paint()
     has(text, "Outside KOReader") -- the legend
     has(text, "\nOutside\n") -- the figures
-    local x = 500
+    local found
     for try = 200, 700, 20 do
         page:onTapPage(nil, { pos = { x = try, y = 500 } })
-        if Env.paint():find("outside", 1, true) then x = nil break end
+        if Env.paint():find("outside", 1, true) then found = true break end
     end
-    same(x, nil, "found by a tap")
+    same(found, true, "found by a tap")
     has(Env.paint(), "outside KOReader")
     Env.closeAll()
 end)
@@ -2311,11 +2307,9 @@ end)
 
 -- The plugin as KOReader starts it, on a folder of its own.
 local function plugin(fn)
-    Env.dir = os.tmpname()
-    os.remove(Env.dir)
-    os.execute("mkdir '" .. Env.dir .. "'")
     Env.saved.batterylog = nil
-    local ok, err = pcall(function()
+    inFolder(function(dir)
+        Env.dir = dir
         local Plugin = dofile(HERE .. "../main.lua")
         local menu = {}
         local p = Plugin:new{ ui = { menu = { registerToMainMenu = function() end } } }
@@ -2323,23 +2317,20 @@ local function plugin(fn)
         local items = {}
         for _, item in ipairs(menu.batterylog.sub_item_table) do items[item.text or "Keep recording"] = item end
         fn(p, items, Env.dir .. "/batterylog.sqlite3", Plugin)
+        Env.closeAll()
     end)
-    Env.closeAll()
-    os.execute("rm -r '" .. Env.dir .. "'")
-    if not ok then error(err, 0) end
 end
 
 test("main: process recording can be enabled from the dashboard", function()
     plugin(function(p, items)
         items["Record background processes"].callback()
-        same(p:status().processes, false)
+        same(items["Record background processes"].checked_func(), false)
         p:onShowBatteryLog()
         Dashboard:goTo("advanced")
         Advanced:processes()
         local text, page = Env.paint()
         has(text, "Enable process recording")
         page.def.blocks[5].tap(page)
-        same(p:status().processes, true)
         same(items["Record background processes"].checked_func(), true)
     end)
 end)
@@ -2427,7 +2418,7 @@ test("main: with a damaged file it starts, says so once, and everything can be d
         Env.dialog.ok_callback()
         has(Env.dialog.text, "All records deleted")
         same(#Store.new(path, false):query("SELECT id FROM samples"), 0)
-        same(io.open(path .. ".damaged"), nil)
+        same(Store.new(path, false):hasDamaged(), false)
         -- while it is locked, there is a message instead
         logger.warn = function() end
         Env.locked = true

@@ -35,10 +35,8 @@ local function delta(now, before)
 end
 
 function Recorder:resetProcesses()
-    self.proc_snapshot, self.proc_up, self.proc_wall = nil, nil, nil
-    if self.track_processes() then
-        self:snapshotProcesses(self.clock.up(), self.clock.wall(), self.asleep and "sleep" or "awake")
-    end
+    self.proc_snapshot = nil
+    self:snapshotProcesses(self.clock.up(), self.clock.wall())
 end
 
 function Recorder:snapshotProcesses(up, wall, mode)

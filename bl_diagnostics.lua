@@ -9,7 +9,8 @@ local T = require("ffi/util").template
 local Diagnostics = {}
 local DAY = 86400
 
-function Diagnostics.measurements(store, a, days)
+-- reading: the drain over those days, if the page before has it already
+function Diagnostics.measurements(store, a, days, reading)
     local since = a.now - days * DAY
     local coverage = Analysis.coverage(store, since, a.now)
     local blocks = {}
@@ -29,7 +30,7 @@ function Diagnostics.measurements(store, a, days)
         for _, s in ipairs(Analysis.sleeps(store, since)) do
             if s.start_ts >= since and s.end_ts <= a.now then count = count + 1 end
         end
-        local reading = Analysis.total(store, { filters = Analysis.reading(), since = since, till = a.now })
+        reading = reading or Analysis.total(store, { filters = Analysis.reading(), since = since, till = a.now })
         add(Block.band(_("Reading left"), T(_("Last %1 days"), a.reading_days)))
         add(Block.row{ text = a.reading and a.reading.solid and a.reading.rate > 0 and _("Based on reading drain")
                             or _("Too early to estimate"), sub = rate(a.reading) })
@@ -64,75 +65,23 @@ function Diagnostics.measurements(store, a, days)
     return Dashboard.open(function() return { title = _("Measurements"), blocks = blocks } end)
 end
 
-local Draw = require("bl_draw")
-local px = Draw.px
 local PERIOD = 30 * DAY
 
-local function trendChart(points)
-    local low, high, any = 0, 0, false
-    for _, p in ipairs(points) do
-        if p.rate then
-            low, high, any = math.min(low, p.rate), math.max(high, p.rate), true
-        end
-    end
-    local step = any and math.max(0.1, math.ceil((high - low) * 2) / 10) or 1
-    if step >= 0.5 then step = math.ceil(step) end
-    local bottom = math.floor(low / step)
-    local ticks = math.max(5, math.ceil(high / step) - bottom)
-    local graph = { stretch = true, height = function() return px(190) end }
-    function graph.paint(bb, x, y, w, h)
-        local x0, y0 = x + px(60), y + h - px(44)
-        local dx, dy = (w - px(102)) / (#points - 1), (h - px(84)) / ticks
-        for i = 0, ticks do
-            local yy = y0 - math.floor(i * dy)
-            Draw.dots(bb, x0, yy, w - px(82))
-            local label = string.format(step < 1 and "%.1f%%" or "%.0f%%", (bottom + i) * step)
-            Draw.caption(bb, x0 - px(9), yy + px(4), label, { align = "right" })
-        end
-        local lx, ly
-        for i, p in ipairs(points) do
-            local xx = x0 + math.floor((i - 1) * dx)
-            Draw.caption(bb, xx, y0 + px(24), Text.shortDate(p.finish), { align = "center", max = math.floor(dx) })
-            if p.rate then
-                local yy = y0 - math.floor(dy * (p.rate / step - bottom))
-                if lx then
-                    local steps = math.max(xx - lx, math.abs(yy - ly))
-                    for j = 1, steps - 1 do
-                        bb:paintRect(lx + math.floor((xx - lx) * j / steps), ly + math.floor((yy - ly) * j / steps),
-                            px(2), px(2), Draw.ink)
-                    end
-                end
-                bb:paintCircle(xx, yy, px(5), Draw.ink)
-                if i == #points then bb:paintCircle(xx, yy, px(3), Draw.paper) end
-                Draw.text(bb, xx, yy - px(14), string.format("%.2f", p.rate),
-                    { align = "center", base = true, face = "small", max = math.floor(dx) })
-                lx, ly = xx, yy
-            else
-                lx = nil -- leave a break for periods with insufficient observations
-            end
-        end
-        if not any then
-            local label = _("No data yet")
-            local size = Draw.measure(label, { max = w - px(102) })
-            local center = x0 + math.floor((w - px(102)) / 2)
-            local top = y0 - math.floor((ticks * dy + size.h) / 2)
-            bb:paintRect(center - math.floor(size.w / 2) - px(5), top, size.w + px(10), size.h, Draw.paper)
-            Draw.text(bb, center, top, label, { align = "center", max = w - px(102) })
-        end
-    end
-    return graph
-end
-
-local function trendBlocks(store, now, older, newer)
+local function trendPoints(store, now)
     local points, latest = {}, nil
     for i = 1, 6 do
         local finish = now - (6 - i) * PERIOD
         latest = Analysis.total(store, { since = finish - PERIOD, till = finish, filters = Analysis.reading() })
         points[i] = { finish = finish, rate = latest and latest.solid and latest.rate }
     end
+    return { points = points, latest = latest }
+end
+
+local function trendBlocks(trend, now, older, newer)
+    local points, latest = trend.points, trend.latest
     local blocks = {
         Block.band(_("Battery used per reading hour"), _("Period ending")),
-        trendChart(points),
+        Block.trend(points),
         Block.band(newer and _("Final 30 days shown") or _("Latest 30 days"), Text.shortDate(now - PERIOD) .. " – " .. Text.shortDate(now)),
     }
     if older or newer then
@@ -157,25 +106,26 @@ end
 function Diagnostics.trend(store)
     local now, first = os.time(), Analysis.firstTime(store)
     local past = now - 6 * PERIOD
-    local finish = now
+    local finish, trends = now, {}
     local function move(page)
         finish = finish == now and past or now
         page:rebuild()
     end
     return Dashboard.open(function()
+        trends[finish] = trends[finish] or trendPoints(store, finish)
         local older = finish == now and first and first < past and move or nil
         local newer = finish == past and move or nil
         return { title = _("Reading drain"), subtitle = _("30-day periods"), back = older, forward = newer,
-                 blocks = trendBlocks(store, finish, older, newer) }
+                 blocks = trendBlocks(trends[finish], finish, older, newer) }
     end)
 end
 
-function Diagnostics.menu(dashboard, a, days)
+function Diagnostics.menu(dashboard, a, days, reading)
     dashboard.list(_("Battery diagnostics"), {
         { text = _("Last sleep"), tap = function()
             if a.latest_sleep then dashboard:sleepPage(a.latest_sleep) else dashboard:sleepsPage() end
         end },
-        { text = _("Reading left and measurements"), tap = function() Diagnostics.measurements(dashboard.store, a, days) end },
+        { text = _("Reading left and measurements"), tap = function() Diagnostics.measurements(dashboard.store, a, days, reading) end },
         { text = _("Frontlight while reading"), tap = function() dashboard:costPage("brightness", nil, { all_use = false }) end },
         { text = _("Wi-Fi while reading"), tap = function() dashboard:costPage("wifi", nil, { all_use = false }) end },
         { text = _("Reading drain over time"), tap = function() Diagnostics.trend(dashboard.store) end },

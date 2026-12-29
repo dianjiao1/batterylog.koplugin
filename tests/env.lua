@@ -247,11 +247,10 @@ end
 
 --- Calls fn as if the device were in that time zone.
 function Env.inZone(zone, fn)
-    local before = os.getenv("TZ")
     ffi.C.setenv("TZ", zone, 1)
     ffi.C.tzset()
     local ok, err = pcall(fn)
-    ffi.C.setenv("TZ", before or ":/etc/localtime", 1)
+    ffi.C.setenv("TZ", "UTC", 1)
     ffi.C.tzset()
     if not ok then error(zone .. ": " .. tostring(err), 0) end
 end

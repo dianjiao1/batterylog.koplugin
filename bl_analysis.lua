@@ -110,9 +110,11 @@ local function quote(s) return "'" .. tostring(s):gsub("'", "''") .. "'" end
 
 -- Only intervals that a rate can be worked out from. A reader may lie in a drawer
 -- for months; what is longer than this comes from a clock that was wrong.
+-- It asks for the levels and not for drop_pct, which is empty just when one of
+-- them is: SQLite would work drop_pct out twice.
 local LONGEST = 366 * DAY
-local USABLE = string.format("secs > 0 AND secs < CASE WHEN mode IN ('sleep', 'closed') THEN %d ELSE %d END "
-    .. "AND drop_pct IS NOT NULL", LONGEST, 14 * DAY)
+local USABLE = string.format("secs > 0 AND (secs < %d OR (secs < %d AND mode IN ('sleep', 'closed'))) "
+    .. "AND batt_start IS NOT NULL AND batt_end IS NOT NULL", 14 * DAY, LONGEST)
 
 -- The lowest or highest id with ts in a range, by the index. Ids and times run
 -- together except where the clock was moved, so a week next to the edge is
@@ -271,7 +273,7 @@ function Analysis.coverage(store, since, till)
     end)
     local missing = till - since - seen
     local before = math.min(missing, math.max(0, (Analysis.firstTime(store) or till) - since))
-    return { known = seen, missing = missing, before = before, gaps = missing - before, gauge = gauge, percent = percent }
+    return { known = seen, before = before, gaps = missing - before, gauge = gauge, percent = percent }
 end
 
 --- Totals per mode: { awake = { secs, drop, rate }, sleep = ..., closed = ... }
@@ -447,13 +449,14 @@ function Analysis.cycles(store, newest)
                    (SELECT batt FROM samples WHERE id = last + 1) AS level_to,
                    (SELECT MAX(charging) FROM samples WHERE id IN (last + 1, last + 2)) AS plugged
             FROM (SELECT MIN(id) AS first, MAX(id) AS last,
-                         SUM(CASE WHEN secs BETWEEN 0 AND %d THEN secs ELSE 0 END) AS secs,
-                         SUM(CASE WHEN mode = 'awake' AND secs BETWEEN 0 AND %d THEN secs ELSE 0 END) AS awake,
-                         MIN(CASE WHEN mode IN ('awake', 'sleep') AND secs BETWEEN 0 AND %d
-                                  AND drop_pct IS NOT NULL THEN 1 ELSE 0 END) AS valid,
+                         SUM(CASE WHEN timed THEN secs ELSE 0 END) AS secs,
+                         SUM(CASE WHEN mode = 'awake' AND timed THEN secs ELSE 0 END) AS awake,
+                         MIN(CASE WHEN mode IN ('awake', 'sleep') AND timed AND drop_pct IS NOT NULL
+                                  THEN 1 ELSE 0 END) AS valid,
                          SUM(drop_pct) AS drop_sum
-                  FROM (SELECT *, SUM(charging) OVER (ORDER BY id) AS cycle FROM intervals WHERE id > %d)
-                  WHERE charging = 0 GROUP BY cycle) ORDER BY first]], LONGEST, LONGEST, LONGEST, last and last.last or 0))) do
+                  FROM (SELECT *, secs BETWEEN 0 AND %d AS timed, SUM(charging) OVER (ORDER BY id) AS cycle
+                        FROM intervals WHERE id > %d)
+                  WHERE charging = 0 GROUP BY cycle) ORDER BY first]], LONGEST, last and last.last or 0))) do
         r.drop_sum = r.drop_sum or 0
         local rise = last and (r.level_from or 0) - (last.level_to or 0)
         if last and last.plugged ~= 1 and rise <= 1 and r.first - last.last == 2 then
@@ -632,7 +635,7 @@ end
 
 --- Writes intervals.csv, samples.csv and processes.csv into dir, a row at a
 -- time: a year of samples is too much to hold in memory on a reader.
-function Analysis.export(store, dir, device_name, omit_titles)
+function Analysis.export(store, dir, device_name, with_titles)
     local counts = {}
     for __, t in ipairs({
         { "intervals", "intervals", "id" },
@@ -647,7 +650,7 @@ function Analysis.export(store, dir, device_name, omit_titles)
         local ok, err = pcall(store.each, store, "SELECT * FROM " .. t[2] .. " ORDER BY " .. t[3], function(values)
             local out = { csvValue(device_name) }
             for i, column in ipairs(columns) do
-                out[i + 1] = omit_titles and column == "book" and "" or csvValue(values[i])
+                out[i + 1] = column == "book" and not with_titles and "" or csvValue(values[i])
             end
             assert(f:write(table.concat(out, ","), "\n"))
             count = count + 1

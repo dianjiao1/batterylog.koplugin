@@ -365,7 +365,7 @@ function Advanced:export()
     local dir, include = self.export_dir, false
     local function save(page)
         lfs.mkdir(dir)
-        local ok, result = pcall(Analysis.export, self.store, dir, self.device_name, not include)
+        local ok, result = pcall(Analysis.export, self.store, dir, self.device_name, include)
         if ok then page:onClose() end
         UIManager:show(InfoMessage:new{
             text = ok and T(_("Saved intervals.csv (%1 rows), samples.csv (%2) and processes.csv (%3) in:\n%4"),
@@ -415,7 +415,9 @@ function Advanced:show(dashboard)
             Block.row{ text = _("Charge cycles"), tap = function() self:cycles() end },
             Block.row{ text = _("Reading drain over time"), tap = function() Diagnostics.trend(self.store) end },
             Block.row{ text = _("Measurements"), tap = function()
-                Diagnostics.measurements(self.store, dashboard:answers(), self.prefs.rate_days or 30)
+                local reading, reading_days = dashboard:readingLeft()
+                Diagnostics.measurements(self.store, { now = os.time(), reading = reading, reading_days = reading_days },
+                    self.prefs.rate_days or 30)
             end },
             Block.band(_("System")),
             Block.row{ text = _("Background processes"), tap = function() self:processes() end },

@@ -156,7 +156,7 @@ function Page:layout()
     for compact = 0, 2 do
         local def = self.build(self, compact)
         -- only now: if building fails, what was there stays
-        if compact == 0 and self.def then freeBlocks(self.def) end
+        if self.def then freeBlocks(self.def) end
         self.def = def
         tabs_h = def.tabs and math.max(px(TABS), mm(9)) or 0
         bottom = h - tabs_h
@@ -184,7 +184,6 @@ function Page:layout()
             end
         end
         if #self.pages == 1 or not def.fit or compact == 2 then break end
-        freeBlocks(def)
     end
     for i, placements in ipairs(self.pages) do
         for _, placement in ipairs(placements) do

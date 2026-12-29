@@ -3,6 +3,7 @@ local Cells = require("bl_cells")
 local PAD, each, tapCell = Cells.PAD, Cells.each, Cells.tapCell
 local px, mm = Draw.px, Draw.mm
 local Text = require("bl_text")
+local _ = require("bl_gettext")
 local Block = {}
 
 --- A bar across: label, note, parts ({ { share (0 to 1), style } }, end to end), tap
@@ -301,6 +302,62 @@ function Block.level(c)
         end
     end
     return block
+end
+
+--- A line through a rate per period, broken where one is missing: points ({ finish, rate })
+function Block.trend(points)
+    local low, high, any = 0, 0, false
+    for _, p in ipairs(points) do
+        if p.rate then
+            low, high, any = math.min(low, p.rate), math.max(high, p.rate), true
+        end
+    end
+    local step = any and math.max(0.1, math.ceil((high - low) * 2) / 10) or 1
+    if step >= 0.5 then step = math.ceil(step) end
+    local bottom = math.floor(low / step)
+    local ticks = math.max(5, math.ceil(high / step) - bottom)
+    local graph = { stretch = true, height = function() return px(190) end }
+    function graph.paint(bb, x, y, w, h)
+        local x0, y0 = x + px(60), y + h - px(44)
+        local dx, dy = (w - px(102)) / (#points - 1), (h - px(84)) / ticks
+        for i = 0, ticks do
+            local yy = y0 - math.floor(i * dy)
+            Draw.dots(bb, x0, yy, w - px(82))
+            local label = string.format(step < 1 and "%.1f%%" or "%.0f%%", (bottom + i) * step)
+            Draw.caption(bb, x0 - px(9), yy + px(4), label, { align = "right" })
+        end
+        local lx, ly
+        for i, p in ipairs(points) do
+            local xx = x0 + math.floor((i - 1) * dx)
+            Draw.caption(bb, xx, y0 + px(24), Text.shortDate(p.finish), { align = "center", max = math.floor(dx) })
+            if p.rate then
+                local yy = y0 - math.floor(dy * (p.rate / step - bottom))
+                if lx then
+                    local steps = math.max(xx - lx, math.abs(yy - ly))
+                    for j = 1, steps - 1 do
+                        bb:paintRect(lx + math.floor((xx - lx) * j / steps), ly + math.floor((yy - ly) * j / steps),
+                            px(2), px(2), Draw.ink)
+                    end
+                end
+                bb:paintCircle(xx, yy, px(5), Draw.ink)
+                if i == #points then bb:paintCircle(xx, yy, px(3), Draw.paper) end
+                Draw.text(bb, xx, yy - px(14), string.format("%.2f", p.rate),
+                    { align = "center", base = true, face = "small", max = math.floor(dx) })
+                lx, ly = xx, yy
+            else
+                lx = nil -- leave a break for periods with insufficient observations
+            end
+        end
+        if not any then
+            local label = _("No data yet")
+            local size = Draw.measure(label, { max = w - px(102) })
+            local center = x0 + math.floor((w - px(102)) / 2)
+            local top = y0 - math.floor((ticks * dy + size.h) / 2)
+            bb:paintRect(center - math.floor(size.w / 2) - px(5), top, size.w + px(10), size.h, Draw.paper)
+            Draw.text(bb, center, top, label, { align = "center", max = w - px(102) })
+        end
+    end
+    return graph
 end
 
 return Block

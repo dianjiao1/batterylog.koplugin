@@ -215,7 +215,7 @@ end
 
 function BatteryLog:onShowBatteryLog()
     local Dashboard = require("bl_dashboard")
-    local ok, err = pcall(function()
+    require("bl_page").guard(function()
         if setting("enabled") then sample("tick") end
         Dashboard:show{
             store = getStore(), -- also with recording off
@@ -234,17 +234,12 @@ function BatteryLog:onShowBatteryLog()
                     .. "The old one is kept in koreader/settings, as batterylog.sqlite3.damaged.") })
         end
     end)
-    if not ok then
-        logger.warn("batterylog: dashboard:", err)
-        UIManager:show(require("ui/widget/infomessage"):new{
-            text = T(_("Battery log could not open:\n%1"), tostring(err)) })
-    end
     return true
 end
 
---- { enabled, processes, error (nil if all is well), stopped (it won't try again by itself) }
+--- { enabled, error (nil if all is well), stopped (it won't try again by itself) }
 function BatteryLog:status()
-    return { enabled = setting("enabled"), processes = setting("processes"), stopped = faults >= MAX_FAULTS,
+    return { enabled = setting("enabled"), stopped = faults >= MAX_FAULTS,
              error = fault or (recorder and #store.samples > 0 and recorder.write_error) or nil }
 end
 

@@ -25,6 +25,9 @@ local CYCLE_COLUMNS = { "first", "last", "start_ts", "end_ts", "secs", "level_fr
 local VERSION = 2 -- rebuild cycles with completeness, corrected awake time and gauge lookahead
 local GAUGE_LOOKAHEAD = 20
 
+-- What SQLite may keep next to the database.
+local SIDE_FILES = { "-wal", "-shm", "-journal" }
+
 -- A sample is the state from its time until the next one. This view pairs them
 -- up: the state columns come from the first, the counters and the battery drop
 -- from what happened until the second.
@@ -87,7 +90,7 @@ function Store:setAside(err)
     err = tostring(err)
     if not (err:find("not a database", 1, true) or err:find("disk image is malformed", 1, true)) then return false end
     if not os.rename(self.path, self:damagedPath()) then return false end
-    for _, tail in ipairs({ "-wal", "-shm", "-journal" }) do
+    for _, tail in ipairs(SIDE_FILES) do
         os.remove(self:damagedPath() .. tail) -- of one set aside before
         os.rename(self.path .. tail, self:damagedPath() .. tail)
     end
@@ -160,20 +163,28 @@ local function insert(conn, table_name, columns, rows)
     stmt:close()
 end
 
--- fn(conn) in one transaction. It runs again on a new file if this one is damaged.
-function Store:write(fn, again)
+-- Calls fn(conn), and again on a new file if this one is damaged. A page that is
+-- reading may have had rows by then, unless it isn't a database at all.
+function Store:run(fn, reading, again)
     local conn = self:open()
-    local ok, err = pcall(function()
+    local ok, err = pcall(fn, conn)
+    if not (ok or reading) then pcall(conn.exec, conn, "ROLLBACK") end
+    conn:close()
+    if ok then return end
+    self.ready = nil -- the file may have been deleted or replaced: look again next time
+    if not again and (not reading or tostring(err):find("not a database", 1, true)) and self:setAside(err) then
+        return self:run(fn, reading, true)
+    end
+    error(err, 0)
+end
+
+-- fn(conn) in one transaction.
+function Store:write(fn)
+    self:run(function(conn)
         conn:exec("BEGIN")
         fn(conn)
         conn:exec("COMMIT")
     end)
-    if not ok then pcall(conn.exec, conn, "ROLLBACK") end
-    conn:close()
-    if ok then return end
-    self.ready = nil -- the file may have been deleted or replaced: look again next time
-    if not again and self:setAside(err) then return self:write(fn, true) end
-    error(err, 0)
 end
 
 function Store:flush()
@@ -201,10 +212,9 @@ end
 
 --- Calls fn(values, header) for every row of a query, one at a time. values is
 -- a list with holes for NULL; numbers are Lua numbers.
-function Store:each(sql, fn, again)
+function Store:each(sql, fn)
     pcall(self.flush, self) -- if it can't be written now, still show what's there
-    local conn = self:open()
-    local ok, err = pcall(function()
+    self:run(function(conn)
         local stmt = conn:prepare(sql)
         local header = {}
         local values = stmt:step({}, header)
@@ -216,16 +226,7 @@ function Store:each(sql, fn, again)
             values = stmt:step({})
         end
         stmt:close()
-    end)
-    conn:close()
-    if not ok then
-        self.ready = nil
-        -- nothing was read from it yet, so it can start over on a new one
-        if not again and tostring(err):find("not a database", 1, true) and self:setAside(err) then
-            return self:each(sql, fn, true)
-        end
-        error(err, 0)
-    end
+    end, true)
 end
 
 --- Rows of a query as a list of { column = value }.
@@ -244,7 +245,8 @@ function Store:clear()
         for _, name in ipairs({ "samples", "procs", "cycles" }) do conn:exec("DELETE FROM " .. name) end
     end)
     self.samples, self.procs = {}, {}
-    for _, tail in ipairs({ "", "-wal", "-shm", "-journal" }) do os.remove(self:damagedPath() .. tail) end
+    os.remove(self:damagedPath())
+    for _, tail in ipairs(SIDE_FILES) do os.remove(self:damagedPath() .. tail) end
 end
 
 function Store:removeTitles()

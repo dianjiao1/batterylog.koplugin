@@ -86,8 +86,8 @@ function Draw.fill(bb, x, y, w, h, style)
             end
             row = row + 1
         end
-        bb:paintRect(x, y, w, px(1), Draw.off)
-        bb:paintRect(x, y + h - px(1), w, px(1), Draw.off)
+        Draw.across(bb, x, y, w, Draw.off)
+        Draw.across(bb, x, y + h - px(1), w, Draw.off)
     end
     if s.outline or s.hatch then bb:paintBorder(x, y, w, h, math.min(px(1), w, h), Blitbuffer.COLOR_BLACK) end
     return colored
@@ -133,23 +133,20 @@ function Draw.caption(bb, x, y, text, opts)
     opts = opts or {}
     local font, gap = Draw.face.caption, px(1)
     local glyphs, w = {}, 0
-    local function add(char)
-        local g = RenderText:getGlyph(font, ffiUtil.utf8charcode(char) or 63)
-        if not g then return true end
-        if opts.max and w + g.ax > opts.max then return false end
+    local function glyph(char) return RenderText:getGlyph(font, ffiUtil.utf8charcode(char) or 63) end
+    local function add(g)
         glyphs[#glyphs + 1] = g
         w = w + g.ax + gap
-        return true
     end
     for __, char in ipairs(util.splitToChars(upper(text))) do
-        if not add(char) then
-            while #glyphs > 0 do -- until there is room for the dots
-                w = w - table.remove(glyphs).ax - gap
-                local n = #glyphs
-                if add("…") and #glyphs > n then break end
-            end
-            break
-        end
+        local g = glyph(char)
+        if g then add(g) end
+    end
+    if opts.max and w - gap > opts.max then
+        local dots = glyph("…")
+        local room = opts.max - (dots and dots.ax or 0)
+        while #glyphs > 0 and w > room do w = w - table.remove(glyphs).ax - gap end
+        if dots and w <= room then add(dots) end
     end
     w = math.max(0, w - gap)
     if not bb then return w end
