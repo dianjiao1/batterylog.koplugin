@@ -176,19 +176,19 @@ end
 ------------------------------------------------------------ battery level
 
 -- legend entries for the states that occur; without the strip only charging is marked
-local function stateLegend(timeline, strip)
+local function stateLegend(timeline, strip, overview)
     local seen, items, blank = {}, {}, 0
     for __, r in ipairs(timeline) do
         seen[r.state] = true
         if r.state == "off" or r.state == "unknown" then blank = blank + r.end_ts - r.start_ts end
     end
     for __, state in ipairs({ "awake", "sleep", "charging", "closed" }) do
-        if seen[state] and (strip or state == "charging") then items[#items + 1] = { style = state, label = Text.state(state) } end
+        if seen[state] and (strip or state == "charging") then items[#items + 1] = { style = state, label = overview and state == "closed" and _("Outside") or Text.state(state) } end
     end
     -- only if there is enough of it to see
     local span = #timeline > 0 and timeline[#timeline].end_ts - timeline[1].start_ts or 0
     if blank > span / 100 then items[#items + 1] = { label = _("Blank: not known") } end
-    return Block.legend(items)
+    return Block.legend(items, overview)
 end
 
 -- The moment the marker is at, in words, and how fast it went then if that can
@@ -243,11 +243,34 @@ local function chargeMarks(charges, from, to, words)
     return marks
 end
 
-function Dashboard:levelPage(initial_days)
+-- Count each observed charging stretch once. The oldest bucket can be partial.
+local function chargeCounts(store, from, to)
+    local span = 30 * DAY
+    local n = math.ceil((to - from) / span)
+    local counts, items, most = {}, {}, 1
+    for _, c in ipairs(Analysis.charges(store, from, to)) do
+        if c.start_ts >= from and c.start_ts < to then
+            local i = n + 1 - math.ceil((to - c.start_ts) / span)
+            counts[i] = (counts[i] or 0) + 1
+            most = math.max(most, counts[i])
+        end
+    end
+    for i = 1, n do
+        local finish = to - (n - i) * span
+        local count = counts[i] or 0
+        items[i] = { label = Text.shortDate(finish), value = tostring(count),
+                     parts = { { count / most, "awake" } } }
+    end
+    return items
+end
+
+-- A cycle opened from Advanced stays above the list, with its own navigation.
+function Dashboard:levelPage(initial_days, cycle_list, index)
     local prefs = self.prefs
-    local days, back = initial_days or prefs.level_days or 1, 0
+    local days, back = initial_days or prefs.level_days or 1, (index or 1) - 1
     local timeline, totals, from, to, selected, marks
-    local cycles, cycle, charge -- with CHARGE: all of them, the one shown, and the charging before it
+    local counts
+    local cycles, cycle, charge = cycle_list -- with CHARGE: all of them, the one shown, and the charging before it
     local first = Analysis.firstTime(self.store)
     local function loadCharge()
         cycles = cycles or Analysis.cycles(self.store, true)
@@ -259,7 +282,7 @@ function Dashboard:levelPage(initial_days)
             return
         end
         local began, longest = cycle.start_ts, YEAR * DAY
-        local finish = back == 0 and os.time() or cycle.end_ts
+        local finish = cycle.current and os.time() or cycle.end_ts
         local charges = Analysis.charges(self.store, began - DAY, math.min(math.max(finish, began + 60), began + longest))
         for __, c in ipairs(charges) do
             if c.last == cycle.first - 1 then charge = c end
@@ -271,7 +294,7 @@ function Dashboard:levelPage(initial_days)
         marks = chargeMarks(charges, from, to, true)
     end
     local function load()
-        selected = nil
+        selected, counts = nil, nil
         if days == CHARGE.days then loadCharge()
         else
             to = os.time() - back * days * DAY
@@ -279,13 +302,14 @@ function Dashboard:levelPage(initial_days)
             -- no empty months before the first record
             if days == YEAR and back == 0 and first then from = math.max(from, math.min(first, to - DAY)) end
             totals = Analysis.totals(self.store, from, to)
+            if days == YEAR and first and first < to then counts = chargeCounts(self.store, from, to) end
             -- over a year they would only be in each other's way
             marks = days < YEAR and chargeMarks(Analysis.charges(self.store, from, to), from, to) or {}
         end
         timeline = Analysis.timeline(self.store, from, to, to - from > 7 * DAY and (to - from) / 1000 or nil)
     end
     load()
-    return self:tab("level", function()
+    local function build()
         local function move(by)
             return function(page)
                 back = back + by
@@ -303,12 +327,13 @@ function Dashboard:levelPage(initial_days)
         local last = timeline[#timeline]
         local latest = last and math.max(from, math.min(to, last.end_ts))
         local said, rate
-        if last then said, rate = describe(timeline, selected or latest, not selected and back == 0) end
+        local live = back == 0 and (not by_charge or cycle and cycle.current)
+        if last then said, rate = describe(timeline, selected or latest, not selected and live) end
         local hint = selected and rate or " "
         local title
         if by_charge then
             title = not cycle and _("Since the last charge")
-                or back == 0 and T(_("Since %1"), Text.date(cycle.start_ts))
+                or live and T(_("Since %1"), Text.date(cycle.start_ts))
                 or Text.date(cycle.start_ts) .. " – " .. Text.date(cycle.end_ts)
             if cycle and last then hint = chargeNews(cycle, charge) end
         elseif not selected and first and first > from + (to - from) / 50 then
@@ -323,9 +348,10 @@ function Dashboard:levelPage(initial_days)
                 text = title or back == 0 and self.periodLabel(days)
                     or days == YEAR and Text.month(from) .. " – " .. Text.month(to)
                     or Text.date(from) .. " – " .. Text.date(to) } }
-        local chart = Block.level{ timeline = timeline, from = from, to = to, strip = strip,
+        if cycle_list then table.remove(blocks, 1) end
+        local chart = Block.level{ timeline = timeline, from = from, to = to, strip = strip, min = counts and 160 or nil,
             selected = selected or latest,
-            now = back == 0, marks = marks,
+            now = live, marks = marks,
             on_tap = last and function(ts, page)
                 selected = ts < latest and ts or nil
                 page:rebuild(true)
@@ -334,10 +360,15 @@ function Dashboard:levelPage(initial_days)
         if not wide then add(blocks, chart) end
         add(blocks, stateLegend(timeline, strip),
             Block.statement{ { said or _("Nothing was recorded in this time."), "normal" }, { hint } })
+        if counts then
+            add(blocks, Block.band(_("Charges per 30 days"), _("Period ending")), Block.columns(counts, 110))
+        end
         local cells = spentCells(totals)
         if cells then add(blocks, Block.cells(cells, { size = "compact", last = true })) end
         return { title = _("Battery level"), blocks = blocks, side = wide and { chart } or nil, back = older, forward = newer }
-    end)
+    end
+    if cycle_list then return open(build) end
+    return self:tab("level", build)
 end
 
 ------------------------------------------------------------ days
@@ -834,6 +865,7 @@ function Dashboard:overviewPage()
         local reading = a.reading and a.reading.solid and a.reading.rate > 0 and a.reading or nil
         local left = { caption = _("Reading left"), figure = "–", detail = _("needs more reading") }
         if reading and a.level then
+            left.note = T(_("%1-day avg"), a.reading_days)
             local hours = a.level / reading.rate
             left.before, left.figure = hours < 1 and "<" or "≈", Text.roughly(hours)
             left.unit, left.detail = hours < 1.5 and _("hour") or _("hours"), _("days not known yet")
@@ -843,6 +875,10 @@ function Dashboard:overviewPage()
                 left.detail = days < 1.5 and _("about a day at your usual pace")
                     or T(_("about %1 days at your usual pace"), Text.roughly(days))
             end
+        end
+        if left.note then
+            left.short = left.short or {}
+            left.short.note = T(_("%1d"), a.reading_days)
         end
         local blocks = {
             Block.cells({
@@ -865,9 +901,7 @@ function Dashboard:overviewPage()
         local chart = {
             Block.band(_("Last 24 hours"), T(_("used %1"), a.day_used and Text.percent(a.day_used) or "–"), { tap = level }),
             Block.level{ timeline = a.day, from = a.now - DAY, to = a.now, min = compact == 2 and 80 or 150, now = true, strip = true, tap = level },
-            -- always all of them, so the page keeps its shape
-            Block.legend({ { style = "awake", label = Text.state("awake") }, { style = "sleep", label = Text.state("sleep") },
-                { style = "charging", label = Text.state("charging") }, { style = "closed", label = _("Outside") } }, true),
+            stateLegend(a.day, true, true),
         }
         local side = isWide() and chart or nil
         if not side then add(blocks, unpack(chart)) end

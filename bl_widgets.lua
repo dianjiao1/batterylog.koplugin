@@ -68,7 +68,7 @@ function Block.band(text, right, opts)
             local base = y + math.floor(h / 2) + px(4)
             local left, edge = x + px(PAD), x + w - px(PAD)
             if tap then
-                Draw.icon(bb, edge - px(5), y + math.floor(h / 2), list and "caret-down" or "caret-right", 15)
+                Draw.icon(bb, edge - px(5), y + math.floor(h / 2), list and "caret-down" or "caret-right", 18)
                 edge = edge - px(20)
             end
             local room = edge - left - px(12) - Draw.caption(nil, 0, 0, text)
@@ -114,9 +114,13 @@ function Block.cells(cells, opts)
             local inner, edge = left + px(PAD), left + cell_w - px(PAD)
             local base = y + px(23)
             if i > 1 then Draw.down(bb, left, y, h) end
-            local note_w = c.note and Draw.caption(bb, edge, base, c.note, { align = "right" }) + px(8) or 0
+            local note = c.note
+            if note and c.short and c.short.note then
+                note = fitting(note, c.short.note, edge - inner - Draw.caption(nil, 0, 0, c.caption) - px(8), true)
+            end
+            local note_w = note and Draw.caption(bb, edge, base, note, { align = "right" }) + px(8) or 0
             if c.tap and not c.note then
-                Draw.icon(bb, edge - px(4), base - px(4), "caret-right", 14)
+                Draw.icon(bb, edge - px(4), base - px(4), "caret-right", 18)
                 note_w = px(18)
             end
             local at = inner
@@ -228,7 +232,7 @@ function Block.segments(cells, label, join)
                 if c.list then
                     local room = cell_w - px(38)
                     Draw.text(bb, x + left + px(10), y + math.floor(h / 2) + px(5), fitting(c.text, c.short, room), { base = true, face = "small", max = room })
-                    Draw.icon(bb, x + left + cell_w - px(14), y + math.floor(h / 2), "caret-down", 14)
+                    Draw.icon(bb, x + left + cell_w - px(14), y + math.floor(h / 2), "caret-down", 18)
                     return
                 end
                 Draw.text(bb, x + left + math.floor(cell_w / 2), y + math.floor(h / 2) + px(5), c.text,

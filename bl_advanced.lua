@@ -291,16 +291,20 @@ function Advanced:cycles()
     return open(function()
         local blocks = {}
         if #list == 0 then blocks[1] = Block.text(_("No stretch between two charges that used 5% or more yet.")) end
-        for __, c in ipairs(list) do
+        for i, c in ipairs(list) do
+            local duration = T(_("%1 · Awake %2"), Text.duration(c.secs), Text.duration(c.awake))
+            if c.full_days then
+                duration = duration .. " · " .. T(_("Full estimate %1"), Text.duration(c.full_days * 86400))
+            end
             blocks[#blocks + 1] = Block.row{
-                text = Text.day(c.start_ts) .. " – " .. Text.day(c.end_ts),
-                right = T(_("%1 to %2"), (c.level_from or "?") .. "%", (c.level_to or "?") .. "%"),
-                sub = (c.complete and _("Complete") or _("Partial")) .. " · " .. T(c.current and _("%1 so far, awake %2") or _("%1, awake %2"), Text.duration(c.end_ts - c.start_ts), Text.duration(c.awake))
-                    .. (c.full_days and " · " .. T(_("a full charge would last %1"),
-                        Text.duration(c.full_days * 86400)) or ""),
+                text = Text.shortDate(c.start_ts) .. " – " .. Text.shortDate(c.end_ts)
+                    .. "   " .. (c.level_from or "?") .. "% → " .. (c.level_to or "?") .. "%",
+                right = c.current and _("Current") or c.complete and _("Complete") or _("Incomplete"),
+                sub = duration,
+                tap = function() Dashboard:levelPage("charge", list, i) end,
             }
         end
-        return { title = _("Charge cycles"), subtitle = _("From unplugging to plugging in again"), blocks = blocks }
+        return { title = _("Charge cycles"), subtitle = _("Select a cycle for its chart"), blocks = blocks }
     end)
 end
 
