@@ -22,8 +22,7 @@ local CYCLE_COLUMNS = { "first", "last", "start_ts", "end_ts", "secs", "level_fr
 -- The version of the tables, kept in the file (PRAGMA user_version). Files from
 -- before 0.6 say 0. To change a table: raise this, and bring older files up to
 -- date in Store:prepare. The view needs no version: it is compared as text.
-local VERSION = 2 -- rebuild cycles with completeness, corrected awake time and gauge lookahead
-local GAUGE_LOOKAHEAD = 20
+local VERSION = 3 -- one drain source per discharge stretch
 
 -- What SQLite may keep next to the database.
 local SIDE_FILES = { "-wal", "-shm", "-journal" }
@@ -38,12 +37,50 @@ local SIDE_FILES = { "-wal", "-shm", "-journal" }
 -- charging: also when the level rose by itself. A rise of 1% back to a level
 -- seen just before is the gauge wavering, and counts as negative drain. The
 -- "charging" sample is the moment of plugging in: until then nothing charged.
-local USE_GAUGE = [[a.charge_now > 0 AND b.charge_now > 0 AND a.charge_full > 0
-              AND abs((a.charge_now - b.charge_now) * 100.0 / a.charge_full - (a.batt - b.batt)) <= 1.5
-              AND (a.charge_now <> b.charge_now OR a.batt = b.batt
-                   OR EXISTS (SELECT 1 FROM samples c WHERE c.id BETWEEN a.id - 20 AND a.id + ]] .. GAUGE_LOOKAHEAD .. [[
-                              AND c.charge_now <> a.charge_now
-                              AND abs(c.charge_now - a.charge_now) * 100.0 / a.charge_full <= 1.5))]]
+local CHARGING = [[CASE WHEN a.charging = 1 OR (b.charging = 1 AND b.reason <> 'charging') THEN 1
+         WHEN b.batt <= a.batt OR a.batt IS NULL OR b.batt IS NULL THEN 0
+         WHEN b.batt = a.batt + 1 AND b.reason NOT IN ('start', 'charging')
+              AND EXISTS (SELECT 1 FROM samples c WHERE c.id BETWEEN a.id - 4 AND a.id - 1
+                          AND c.batt = b.batt) THEN 0
+         ELSE 1 END]]
+
+-- Group only the new intervals. If the first group continues the previous
+-- stretch, carry forward its start and any bad reading. The endpoints can
+-- come back into agreement, so test their drop again on every extension.
+-- A gauge that stands still while the level falls may be stuck.
+local function extendStretches(conn, previous)
+    conn:exec(string.format([[
+        WITH steps AS (
+            SELECT a.id, a.id - ROW_NUMBER() OVER (ORDER BY a.id) AS run,
+                   CASE WHEN a.charge_now > 0 AND b.charge_now > 0
+                         AND a.charge_full > 0 AND a.charge_full = b.charge_full
+                        THEN 1 ELSE 0 END AS valid
+            FROM samples a JOIN samples b ON b.id = a.id + 1
+            WHERE a.id >= %d AND (]] .. CHARGING .. [[) = 0
+        ), runs AS (
+            SELECT MIN(id) AS first, MAX(id) AS last, MIN(valid) AS valid
+            FROM steps GROUP BY run
+        ), joined AS (
+            SELECT COALESCE(s.first, r.first) AS first, r.last,
+                   r.valid AND COALESCE(s.valid, 1) AS valid
+            FROM runs r LEFT JOIN stretches s ON s.last = r.first - 1
+        )
+        INSERT OR REPLACE INTO stretches (first, last, valid, used_gauge)
+        SELECT j.first, j.last, j.valid,
+               CASE WHEN j.valid AND (a.charge_now <> b.charge_now OR a.batt = b.batt) AND
+                    abs((a.charge_now - b.charge_now) * 100.0 / a.charge_full - (a.batt - b.batt))
+                        <= max(2, (a.batt - b.batt) * 0.1)
+                    THEN 1 ELSE 0 END
+        FROM joined j JOIN samples a ON a.id = j.first JOIN samples b ON b.id = j.last + 1
+    ]], previous))
+end
+
+-- Seek to the nearest stretch start, even if it predates the selected period.
+-- Skip the lookup on devices without a gauge. Charging intervals have no stretch.
+local USE_GAUGE = [[CASE WHEN a.charge_now > 0 THEN COALESCE((
+    SELECT used_gauge AND a.id <= last FROM stretches
+    WHERE first <= a.id ORDER BY first DESC LIMIT 1
+), 0) ELSE 0 END]]
 
 local INTERVALS = [[
 CREATE VIEW intervals AS
@@ -56,18 +93,9 @@ SELECT
          WHEN EXISTS (SELECT 1 FROM samples c WHERE c.id BETWEEN a.id - 3 AND a.id - 1
                       AND c.reason = 'exit' AND abs(a.ts - c.ts) <= 10) THEN 'closed'
          ELSE 'unknown' END AS mode,
-    CASE WHEN a.charging = 1 OR (b.charging = 1 AND b.reason <> 'charging') THEN 1
-         WHEN b.batt <= a.batt OR a.batt IS NULL OR b.batt IS NULL THEN 0
-         WHEN b.batt = a.batt + 1 AND b.reason NOT IN ('start', 'charging')
-              AND EXISTS (SELECT 1 FROM samples c WHERE c.id BETWEEN a.id - 4 AND a.id - 1
-                          AND c.batt = b.batt) THEN 0
-         ELSE 1 END AS charging,
+    ]] .. CHARGING .. [[ AS charging,
     a.batt AS batt_start,
     b.batt AS batt_end,
-    -- The fuel gauge's finer number, unless it disagrees with the percentage.
-    -- The two move a sample or so apart, so a gauge that stood still while the
-    -- percentage moved is still right, and counting both would count twice. Only
-    -- if it doesn't move in small steps around then either is it no use.
     CASE WHEN ]] .. USE_GAUGE .. [[
          THEN (a.charge_now - b.charge_now) * 100.0 / a.charge_full
          ELSE a.batt - b.batt END AS drop_pct,
@@ -76,7 +104,7 @@ SELECT
     a.wifi, a.bt, a.ssh, a.temp, a.current_now, a.voltage_now,
     a.load1, a.mem_kb, a.governor,
     b.page_turns, b.inputs, b.standby_s, b.suspend_s, b.cpu_s, b.rx_bytes, b.tx_bytes,
-    CASE WHEN ]] .. USE_GAUGE .. [[ THEN 1 ELSE 0 END AS used_gauge
+    ]] .. USE_GAUGE .. [[ AS used_gauge
 FROM samples a JOIN samples b ON b.id = a.id + 1]]
 
 --- on_damaged(), if given, is called when a damaged file was set aside.
@@ -131,6 +159,9 @@ function Store:prepare(conn)
             .. "mode TEXT, name TEXT, cpu_s NUMERIC)")
         if (tonumber(conn:rowexec("PRAGMA user_version")) or 0) < VERSION then
             conn:exec("DROP TABLE IF EXISTS cycles") -- derived data, rebuilt on demand
+            conn:exec("DROP TABLE IF EXISTS stretches")
+            conn:exec("CREATE TABLE stretches (first INTEGER PRIMARY KEY, last INTEGER UNIQUE, valid INTEGER, used_gauge INTEGER)")
+            extendStretches(conn, 0)
             conn:exec("PRAGMA user_version = " .. VERSION)
         end
         conn:exec("CREATE TABLE IF NOT EXISTS cycles (" .. table.concat(CYCLE_COLUMNS, " NUMERIC, ") .. " NUMERIC)")
@@ -190,24 +221,18 @@ end
 function Store:flush()
     if #self.samples + #self.procs == 0 then return end
     self:write(function(conn)
-        insert(conn, "samples", SAMPLE_COLUMNS, self.samples)
+        if #self.samples > 0 then
+            local previous = tonumber(conn:rowexec("SELECT COALESCE(MAX(id), 0) FROM samples"))
+            insert(conn, "samples", SAMPLE_COLUMNS, self.samples)
+            extendStretches(conn, previous)
+        end
         insert(conn, "procs", PROC_COLUMNS, self.procs)
     end)
     self.samples, self.procs = {}, {}
 end
 
 function Store:keepCycles(rows)
-    -- Even a completed cycle can change while the gauge lookahead fills in.
-    local limit = self:query("SELECT MAX(id) AS latest FROM samples")[1].latest
-    if not limit then return end
-    local stable = {}
-    for _, row in ipairs(rows) do
-        if row.last + GAUGE_LOOKAHEAD > limit then break end
-        stable[#stable + 1] = row
-    end
-    if #stable > 0 then
-        self:write(function(conn) insert(conn, "cycles", CYCLE_COLUMNS, stable) end)
-    end
+    self:write(function(conn) insert(conn, "cycles", CYCLE_COLUMNS, rows) end)
 end
 
 --- Calls fn(values, header) for every row of a query, one at a time. values is
@@ -242,7 +267,7 @@ end
 
 function Store:clear()
     self:write(function(conn)
-        for _, name in ipairs({ "samples", "procs", "cycles" }) do conn:exec("DELETE FROM " .. name) end
+        for _, name in ipairs({ "samples", "procs", "cycles", "stretches" }) do conn:exec("DELETE FROM " .. name) end
     end)
     self.samples, self.procs = {}, {}
     os.remove(self:damagedPath())

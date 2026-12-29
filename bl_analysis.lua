@@ -110,8 +110,8 @@ local function quote(s) return "'" .. tostring(s):gsub("'", "''") .. "'" end
 
 -- Only intervals that a rate can be worked out from. A reader may lie in a drawer
 -- for months; what is longer than this comes from a clock that was wrong.
--- It asks for the levels and not for drop_pct, which is empty just when one of
--- them is: SQLite would work drop_pct out twice.
+-- With both levels there is always a drop_pct; asking for that itself would have
+-- SQLite work it out twice.
 local LONGEST = 366 * DAY
 local USABLE = string.format("secs > 0 AND (secs < %d OR (secs < %d AND mode IN ('sleep', 'closed'))) "
     .. "AND batt_start IS NOT NULL AND batt_end IS NOT NULL", 14 * DAY, LONGEST)
@@ -472,7 +472,7 @@ function Analysis.cycles(store, newest)
             list[#list + 1] = r
         end
     end
-    -- The final cycle may still grow. The store also checks the gauge lookahead.
+    -- The final cycle may still grow.
     local over = {}
     for i = kept + 1, #list - 1 do over[#over + 1] = list[i] end
     if #over > 0 then pcall(store.keepCycles, store, over) end

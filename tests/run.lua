@@ -530,7 +530,7 @@ end)
 
 test("store: the file says which version its tables have", function()
     local store = newStore()
-    same(store:query("PRAGMA user_version")[1].user_version, 2)
+    same(store:query("PRAGMA user_version")[1].user_version, 3)
     store:write(function(conn) -- as 0.5 left it
         conn:exec("PRAGMA user_version = 0")
         conn:exec("DROP TABLE cycles")
@@ -539,7 +539,7 @@ test("store: the file says which version its tables have", function()
     end)
     local again = Store.new(store.path, false)
     same(#again:query("SELECT secs FROM cycles"), 0)
-    same(again:query("PRAGMA user_version")[1].user_version, 2)
+    same(again:query("PRAGMA user_version")[1].user_version, 3)
 end)
 
 test("store: upgrading version 1 keeps raw records and resets cached cycles", function()
@@ -619,7 +619,7 @@ test("store: failed clear retains buffered and persisted rows", function()
     same(#store:query("SELECT name FROM procs"), 1)
 end)
 
-test("cycles: late gauge movement changes a recently completed cycle", function()
+test("cycles: late gauge movement cannot change a recently completed cycle", function()
     local store, at = history()
     at(0, "start", { charge_now = 900, charge_full = 1000, batt = 90 })
     at(60, "tick", { batt = 89 })
@@ -628,10 +628,10 @@ test("cycles: late gauge movement changes a recently completed cycle", function(
     at(60, "tick")
     near(Analysis.cycles(store)[1].drop_sum, 10)
     at(60, "tick", { charge_now = 895 })
-    near(Analysis.cycles(store)[1].drop_sum, 9)
+    near(Analysis.cycles(store)[1].drop_sum, 10)
     for _ = 1, 20 do at(60, "tick") end
     Analysis.cycles(store)
-    near(store:query("SELECT drop_sum FROM cycles")[1].drop_sum, 9)
+    near(store:query("SELECT drop_sum FROM cycles")[1].drop_sum, 10)
 end)
 
 test("cycles: complete needs both charging events and uninterrupted observations", function()
@@ -722,9 +722,10 @@ test("intervals: the fuel gauge's finer number is used, unless it disagrees", fu
     local store, at = history()
     at(0, "tick", { batt = 60, charge_now = 600000, charge_full = 1000000 })
     at(600, "tick", { charge_now = 597000 })
+    near(store:query("SELECT drop_pct FROM intervals")[1].drop_pct, 0.3)
     at(600, "tick", { batt = 50, charge_now = 596000 })
     local rows = store:query("SELECT drop_pct FROM intervals ORDER BY id")
-    near(rows[1].drop_pct, 0.3)
+    near(rows[1].drop_pct, 0)
     near(rows[2].drop_pct, 10)
 end)
 
@@ -748,6 +749,87 @@ test("intervals: a gauge that never moves, or only in leaps, is left alone", fun
         for i = 1, 20 do at(300, "tick", { batt = 80 - i, charge_now = 800000 - math.floor(i / 5) * leap }) end
         near(store:query("SELECT SUM(drop_pct) AS d FROM intervals")[1].d, 20, "used")
     end
+end)
+
+test("intervals: with a gauge that is stuck, the first percent counts too", function()
+    local store, at = history()
+    at(0, "start", { batt = 80, charge_now = 500, charge_full = 1000 })
+    for fall = 1, 4 do
+        at(600, "tick", { batt = 80 - fall })
+        near(store:query("SELECT SUM(drop_pct) d FROM intervals")[1].d, fall, "after " .. fall)
+    end
+end)
+
+test("intervals: gauge leads or lags beyond the old window", function()
+    for _, first in ipairs({ true, false }) do
+        local store, at = history()
+        at(0, "start", { batt = 80, charge_now = 800, charge_full = 1000 })
+        for i = 1, 10 do
+            local gauge, level = { charge_now = 800 - i * 10 }, { batt = 80 - i }
+            at(60, "tick", first and gauge or level)
+            for _ = 1, 25 do at(60, "tick") end
+            at(60, "tick", first and level or gauge)
+            for _ = 1, 25 do at(60, "tick") end
+        end
+        local r = store:query("SELECT SUM(drop_pct) d, MIN(used_gauge) g FROM intervals")[1]
+        near(r.d, 10)
+        same(r.g, 1)
+    end
+end)
+
+test("intervals: bad readings before the period rule out the whole gauge stretch", function()
+    for _, kind in ipairs({ "missing", "full", "stuck", "absent" }) do
+        local store, at, row = history()
+        if kind ~= "absent" then row.charge_now, row.charge_full = 1000, 1000 end
+        at(0, "start")
+        if kind == "missing" then row.charge_now = nil end
+        if kind == "full" then row.charge_full = 999 end
+        at(60, "tick", { batt = 99 })
+        store:flush()
+        if kind == "missing" or kind == "full" then row.charge_now, row.charge_full = 970, 1000 end
+        at(60, "tick", { batt = 97 })
+        local since = row.ts
+        if row.charge_now == 970 then row.charge_now = 967 end
+        at(60, "tick", { batt = 96 })
+        for _, start in ipairs({ 0, since }) do
+            local r = store:query("SELECT MAX(used_gauge) g, SUM(drop_pct) d FROM intervals WHERE start_ts >= " .. start)[1]
+            same(r.g, 0, kind)
+            near(r.d, start == 0 and 4 or 1, kind)
+        end
+    end
+end)
+
+test("store: version 2 rebuilds stretches and cycles, then resumes after a failed write", function()
+    local store, at, _, path = history()
+    at(0, "start", { charge_now = 1000, charge_full = 1000 })
+    at(60, "tick", { batt = 90 })
+    at(60, "charging", { charging = 1 })
+    at(60, "unplugged", { charging = 0, batt = 100 })
+    at(60, "tick", { charge_now = 997 })
+    store:flush()
+    store:write(function(conn)
+        conn:exec("PRAGMA user_version = 2")
+        conn:exec("DROP TABLE stretches")
+        conn:exec("INSERT INTO cycles (first, last, drop_sum) VALUES (1, 2, 20)")
+    end)
+    local again = Store.new(path, false)
+    near(Analysis.cycles(again)[1].drop_sum, 10)
+    near(again:query("SELECT drop_sum FROM cycles")[1].drop_sum, 10)
+    near(again:query("SELECT drop_pct FROM intervals WHERE id = 4")[1].drop_pct, 0.3)
+    again:write(function(conn)
+        conn:exec("CREATE TRIGGER fail BEFORE INSERT ON stretches BEGIN SELECT RAISE(ABORT, 'fail'); END")
+    end)
+    at(60, "tick", { batt = 96 })
+    same(pcall(store.flush, store), false)
+    same(#again:query("SELECT id FROM samples"), 5)
+    again:write(function(conn) conn:exec("DROP TRIGGER fail") end)
+    store:flush()
+    same(again:query("SELECT MAX(used_gauge) g FROM intervals")[1].g, 0)
+    at(60, "tick", { charge_now = 960 })
+    store:flush()
+    near(again:query("SELECT drop_pct FROM intervals WHERE id = 4")[1].drop_pct, 0.3)
+    again:clear()
+    same(#again:query("SELECT * FROM stretches"), 0)
 end)
 
 ------------------------------------------------------------ the numbers
@@ -1402,8 +1484,8 @@ test("diagnostics: clipped gauge and percentage time leave unknown gaps", functi
     at(HOUR, "tick", { charge_now = 0, batt = 98 })
     at(HOUR, "start")
     local c = Analysis.coverage(store, NOW - 3.5 * HOUR, NOW)
-    same(c.gauge, HOUR / 2)
-    same(c.percent, HOUR)
+    same(c.gauge, 0)
+    same(c.percent, 1.5 * HOUR)
     same(c.known, 1.5 * HOUR)
     same(c.before + c.gaps, 2 * HOUR)
 end)
@@ -1467,8 +1549,8 @@ test("diagnostics: distinguish gaps from time before recording and show drain so
     local text = Env.paint()
     has(text, "Gaps after recording began")
     has(text, "Before recording began")
-    has(text, "67% fuel gauge")
-    has(text, "33% percentage")
+    has(text, "0% fuel gauge")
+    has(text, "100% percentage")
     Env.closeAll()
 end)
 

@@ -49,9 +49,14 @@ stretches a number is built from, the larger the error. *Advanced* shows it as Â
 too early to tell when a number covers less than an hour, or when its error exceeds both 0.3 % an hour and a quarter
 of the number itself. *Used per hour* in *Overview* is the exception: it appears after 10 minutes, marked as rough.
 
-**Two readings of one battery.** Where there is a fuel gauge, the plugin uses its finer number instead of the
-percentage. The two change a sample or so apart, so it never counts a step of both. It goes by the percentage if the
-gauge disagrees with it by more than 1.5%, or doesn't move in small steps.
+**Two readings of one battery.** The fuel gauge and the whole percentage can fall at different times. Counting
+both would count the same drop twice. From one charge to the next, the plugin uses one reading throughout,
+even if you choose a shorter period.
+
+It uses the finer gauge reading if every sample gives a positive charge and the same positive full capacity. The
+total drop must agree with the fall in percentage to within 2 percentage points or 10% of that fall, whichever is
+larger, and a gauge that hasn't moved while the percentage has is taken to be stuck. Otherwise it uses the whole
+percentage. If the two drift apart or catch up, the choice can change for the whole stretch.
 
 **What light and Wi-Fi add.** The plugin compares like with like over the last 60 days: bright and dim reading with
 Wi-Fi in the same state, then Wi-Fi on and off at the same light. It needs about 2 hours of reading on each side.
@@ -92,13 +97,16 @@ checked on a device.
 ## The database
 
 `koreader/settings/batterylog.sqlite3` holds the samples and the processes. The `intervals` view pairs up the samples,
-and `cycles` caches completed calculations. A cycle stays out of the cache until another starts and the
-20-sample window after its last interval is available. A later gauge reading inside that window can change
-the drain estimate. Version 2 clears the derived cache and preserves samples and process records.
+and `cycles` saves each cycle once the next begins. Version 3 rebuilds the stretches from the original samples
+and clears the saved cycles. The next visit to *Charge cycles* works them out again.
+
+Each row in `stretches` covers consecutive intervals without charging. The plugin updates it when it writes
+samples, in the same transaction. It keeps the first and last interval IDs and remembers any bad gauge reading.
+To find the source for an interval, the view looks up the nearest stretch start at or before it and checks the end.
 The `used_gauge` column identifies the source of each measured drop. Coverage counts overlapping wall-clock
 seconds once and includes charging. The two drain source totals exclude charging.
 
-**The file says which version its tables have** (`PRAGMA user_version`, now 2). To change a table, raise `VERSION`
+**The file says which version its tables have** (`PRAGMA user_version`, now 3). To change a table, raise `VERSION`
 in `bl_store.lua` and bring older files up to date in `Store:prepare`. The view needs no version: the plugin
 replaces it whenever its text has changed.
 
