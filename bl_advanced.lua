@@ -2,7 +2,7 @@
 -- charge cycles, processes and the export. Numbers are given with their error.
 
 local Analysis = require("bl_analysis")
-local ConfirmBox = require("ui/widget/confirmbox")
+local Diagnostics = require("bl_diagnostics")
 local Dashboard = require("bl_dashboard")
 local InfoMessage = require("ui/widget/infomessage")
 local Pages = require("bl_page")
@@ -233,7 +233,11 @@ function Advanced:compare(store)
                 page:rebuild()
             end }
         end
-        local blocks = { Block.segments(cells) }
+        local blocks = {
+            Block.segments(cells),
+            Block.row{ text = T(_("Previous  %1 – %2"), Text.shortDate(middle - days * 86400), Text.shortDate(middle)),
+                       right = T(_("Recent  %1 – %2"), Text.shortDate(middle), Text.shortDate(now)) },
+        }
         -- one bad night can be the whole difference, in either period
         local function unusualSleeps(since, till, one, several)
             local n, worst = 0, nil
@@ -253,23 +257,22 @@ function Advanced:compare(store)
                               { "closed", _("Outside KOReader") } }) do
             local a, b = old[m[1]], new[m[1]]
             if a or b then
-                local verdict, rates, basis
+                local verdict, change = nil, { caption = _("Change"), figure = "–" }
                 if a and b then
                     local diff, err = b.rate - a.rate, math.sqrt(a.err * a.err + b.err * b.err)
                     verdict = not (a.solid and b.solid) and _("Too little data to say")
                         or math.abs(diff) <= err and _("No clear change")
                         or diff > 0 and _("Uses more than before") or _("Uses less than before")
-                    rates = T(_("%1 before, %2 now, in % an hour"), string.format("%.2f", a.rate), string.format("%.2f", b.rate))
-                    basis = T(_("Change %1 · from %2 before, %3 now"),
-                        (string.format("%+.2f ± %.2f", diff, err):gsub("^%-", "−")), Text.hours(a.secs), Text.hours(b.secs))
+                    change.figure = string.format("%+.2f", diff):gsub("^%-", "−")
+                    change.unit = "%/h"
+                    change.detail = string.format("± %.2f", err)
                 else
-                    local g = a or b
                     verdict = _("Nothing to compare it with")
-                    rates = T(a and _("%1 before, in % an hour") or _("%1 now, in % an hour"), string.format("%.2f", g.rate))
-                    basis = T(_("± %1 · from %2"), string.format("%.2f", g.err), Text.hours(g.secs))
                 end
-                blocks[#blocks + 1] = Block.band(m[2])
-                blocks[#blocks + 1] = Block.statement{ { verdict, "row" }, { rates }, { basis } }
+                blocks[#blocks + 1] = Block.band(m[2], verdict)
+                blocks[#blocks + 1] = Block.cells({
+                    rateCell(_("Previous"), a), rateCell(_("Recent"), b), change,
+                }, { size = "compact" })
                 if m[1] == "sleep" then
                     sleeps = sleeps or Analysis.sleeps(store, Dashboard.since(60))
                     unusualSleeps(middle, now, _("Includes one unusual sleep"), _("Includes %1 unusual sleeps"))
@@ -278,7 +281,7 @@ function Advanced:compare(store)
                 end
             end
         end
-        if #blocks == 1 then blocks[2] = Block.text(_("Nothing recorded yet.")) end
+        if #blocks == 2 then blocks[3] = Block.text(_("Nothing recorded yet.")) end
         return { title = _("Compare periods"), blocks = blocks,
                  subtitle = T(_("Last %1 days and the %1 before"), days) }
     end)
@@ -328,11 +331,29 @@ function Advanced:processes()
                 lists, secs = Analysis.processes(self.store, Dashboard.since(days))
                 page:rebuild()
             end),
-            Block.text(secs[mode] and T(_("Processor time per hour, over %1. Not battery: KOReader can't tell what "
-                .. "each one uses."), Text.duration(secs[mode])) or _("Nothing recorded for this yet."), { face = "small" }),
         }
+        if self.prefs.processes == false then
+            blocks[#blocks + 1] = Block.band(_("Recording off"))
+            blocks[#blocks + 1] = Block.statement{
+                { _("Process recording is off"), "row" },
+                { _("Enable it to collect process names and CPU time while Battery log is recording.") },
+            }
+            blocks[#blocks + 1] = Block.row{ text = _("Enable process recording"), tap = function(page)
+                Dashboard.setProcesses(true)
+                page:rebuild()
+            end }
+        elseif not secs[mode] then
+            blocks[#blocks + 1] = Block.text(_("Nothing recorded for this yet."))
+        end
+        if secs[mode] then
+            blocks[#blocks + 1] = Block.text(T(_("Over %1. CPU time shows activity. Battery use per process is unknown."),
+                Text.duration(secs[mode])), { face = "small" })
+            blocks[#blocks + 1] = Block.band(_("Process"), _("CPU seconds / hour"))
+        end
         for __, p in ipairs(lists[mode]) do
-            blocks[#blocks + 1] = Block.row{ text = p.name, value = T(_("%1 s"), string.format("%.1f", p.per_hour)) }
+            local name = Text.processName(p.name)
+            blocks[#blocks + 1] = Block.row{ text = name or p.name, sub = name and p.name,
+                figure = string.format("%.1f", p.per_hour), unit = _("s") }
         end
         return { title = _("Background processes"), subtitle = Dashboard.periodLabel(days), blocks = blocks }
     end)
@@ -340,24 +361,37 @@ end
 
 ------------------------------------------------------------ export
 
-function Advanced:export(omit_titles)
-    local dir = self.export_dir
-    UIManager:show(ConfirmBox:new{
-        text = (omit_titles and _("Save three CSV files without book titles? Process names and activity times are included.")
-            or _("Save three CSV files including any recorded book titles, process names and activity times?"))
-            .. T(_("\n\n%1\n\n"
-            .. "Files saved there before are replaced."), dir),
-        ok_text = _("Save"),
-        ok_callback = function()
-            lfs.mkdir(dir)
-            local ok, result = pcall(Analysis.export, self.store, dir, self.device_name, omit_titles)
-            UIManager:show(InfoMessage:new{
-                text = ok and T(_("Saved intervals.csv (%1 rows), samples.csv (%2) and processes.csv (%3) in:\n%4"),
-                                result.intervals, result.samples, result.processes, dir)
-                    or T(_("Could not save:\n%1"), tostring(result)),
-            })
-        end,
-    })
+function Advanced:export()
+    local dir, include = self.export_dir, false
+    local function save(page)
+        lfs.mkdir(dir)
+        local ok, result = pcall(Analysis.export, self.store, dir, self.device_name, not include)
+        if ok then page:onClose() end
+        UIManager:show(InfoMessage:new{
+            text = ok and T(_("Saved intervals.csv (%1 rows), samples.csv (%2) and processes.csv (%3) in:\n%4"),
+                            result.intervals, result.samples, result.processes, dir)
+                or T(_("Could not save:\n%1"), tostring(result)),
+        })
+    end
+    return open(function()
+        return { title = _("Save CSV files"), blocks = {
+            Block.band(_("Export options")),
+            Block.row{ text = _("Include recorded book titles"), sub = _("Leave off to keep titles private."),
+                right = include and _("On") or _("Off"), tap = function(page)
+                    include = not include
+                    page:rebuild()
+                end },
+            Block.band(_("Files to save")),
+            Block.row{ text = "intervals.csv", sub = _("Activity and battery drain") },
+            Block.row{ text = "samples.csv", sub = _("Device readings") },
+            Block.row{ text = "processes.csv", sub = _("Process names and processor time") },
+            Block.text(T(_("Includes device information and activity times. Existing CSV files with these names in %1 will be replaced."), dir)),
+            Block.segments{
+                { text = _("Cancel"), tap = function(page) page:onClose() end },
+                { text = include and _("Save with titles") or _("Save without titles"), selected = true, tap = save },
+            },
+        } }
+    end)
 end
 
 ------------------------------------------------------------ list
@@ -365,7 +399,6 @@ end
 function Advanced:show(dashboard)
     self.store, self.prefs = dashboard.store, dashboard.prefs
     self.export_dir, self.device_name = dashboard.export_dir, dashboard.device_name
-    local week = Analysis.totals(self.store, Dashboard.since(7))
     return Dashboard:tab("advanced", function()
         local function explore(by1, by2, context)
             return function()
@@ -373,23 +406,22 @@ function Advanced:show(dashboard)
             end
         end
         local blocks = {
-            Block.row{ text = _("Explore"), sub = _("Group by any two things, hold others"),
-                       tap = function() self:explore() end },
-            Block.row{ text = _("Light and Wi-Fi together"), sub = _("While reading"),
-                       tap = explore("brightness", "wifi", "reader") },
+            Block.band(_("Analysis")),
+            Block.row{ text = _("Explore"), tap = function() self:explore() end },
+            Block.row{ text = _("Light and Wi-Fi together"), tap = explore("brightness", "wifi", "reader") },
             Block.row{ text = _("Screen in use"), tap = explore("context") },
             Block.row{ text = _("Compare periods"), tap = function() self:compare() end },
+            Block.band(_("Battery history")),
             Block.row{ text = _("Charge cycles"), tap = function() self:cycles() end },
+            Block.row{ text = _("Reading drain over time"), tap = function() Diagnostics.trend(self.store) end },
+            Block.row{ text = _("Measurements"), tap = function()
+                Diagnostics.measurements(self.store, dashboard:answers(), self.prefs.rate_days or 30)
+            end },
+            Block.band(_("System")),
             Block.row{ text = _("Background processes"), tap = function() self:processes() end },
-            Block.row{ text = _("Save data for a computer"), tap = function() self:export() end },
-            Block.row{ text = _("Save CSV files without book titles"), tap = function() self:export(true) end },
-            Block.band(_("Last 7 days")),
+            Block.band(_("Export")),
+            Block.row{ text = _("Save CSV files"), tap = function() self:export() end },
         }
-        local cells = {}
-        for i, mode in ipairs(Analysis.MODES) do
-            cells[i] = rateCell(Analysis.valueName("mode", mode), week[mode])
-        end
-        blocks[#blocks + 1] = Block.cells(cells, { size = "compact", last = true })
         return { title = _("Advanced"), blocks = blocks }
     end)
 end

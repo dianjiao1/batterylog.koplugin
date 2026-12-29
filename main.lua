@@ -223,6 +223,7 @@ function BatteryLog:onShowBatteryLog()
             export_dir = DataStorage:getFullDataDir() .. "/batterylog",
             device_name = Device.model,
             now = function() return Collector.read(env()) end,
+            setProcesses = function(on) self:setProcesses(on) end,
             status = function() return self:status() end,
             setRecording = function(on) self:setRecording(on) end,
         }
@@ -241,9 +242,9 @@ function BatteryLog:onShowBatteryLog()
     return true
 end
 
---- { enabled, error (nil if all is well), stopped (it won't try again by itself) }
+--- { enabled, processes, error (nil if all is well), stopped (it won't try again by itself) }
 function BatteryLog:status()
-    return { enabled = setting("enabled"), stopped = faults >= MAX_FAULTS,
+    return { enabled = setting("enabled"), processes = setting("processes"), stopped = faults >= MAX_FAULTS,
              error = fault or (recorder and #store.samples > 0 and recorder.write_error) or nil }
 end
 
@@ -253,6 +254,12 @@ function BatteryLog:setRecording(on)
     settings().enabled = on
     recorder, faults, fault = nil, 0, nil
     if on then self:start() end
+end
+
+function BatteryLog:setProcesses(on)
+    if setting("processes") == on then return end
+    settings().processes = on
+    record(Recorder.resetProcesses)
 end
 
 local function toggle(key)
@@ -297,10 +304,7 @@ function BatteryLog:addToMainMenu(menu_items)
             {
                 text = _("Record background processes"),
                 checked_func = function() return setting("processes") end,
-                callback = function()
-                    toggle("processes")
-                    record(Recorder.resetProcesses)
-                end,
+                callback = function() self:setProcesses(not setting("processes")) end,
             },
             {
                 text = _("Record book titles"),
@@ -345,7 +349,7 @@ function BatteryLog:addToMainMenu(menu_items)
                     end
                     UIManager:show(require("ui/widget/confirmbox"):new{
                         text = (ok and first and T(_("Delete everything recorded since %1? This can't be undone.\n\n"
-                            .. "To keep a copy, first choose Save data for a computer on Battery log's Advanced page."),
+                            .. "To keep a copy, first choose Save CSV files on Battery log's Advanced page."),
                             require("bl_text").shortDate(first) .. os.date(" %Y", first))
                             or _("Delete everything recorded? This can't be undone."))
                             .. "\n\n" .. _("Exported files will not be deleted."),

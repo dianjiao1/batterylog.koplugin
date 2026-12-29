@@ -56,11 +56,9 @@ function Block.columns(items, min)
         each(items, w, function(c, _left, cell_w)
             tight = tight or Draw.caption(nil, 0, 0, c.label) + (c.opens and px(20) or 0) > cell_w - px(3)
         end)
-        -- the same for all: the chevron goes by the label or else by the sub, and samples only where there's room
-        local by_sub, samples, size = false, true, px(11)
+        local samples, size = true, px(11)
         each(items, w, function(c, _left, cell_w)
             local room = cell_w - px(6)
-            by_sub = by_sub or c.opens and c.sub and Draw.caption(nil, 0, 0, tight and c.short or c.label) + px(20) > room or false
             samples = samples and (not c.sub or Draw.measure(c.sub, { face = "small" }).w + size + px(5) <= room)
         end)
         each(items, w, function(c, left, cell_w, i)
@@ -84,19 +82,17 @@ function Block.columns(items, min)
             if c.value then
                 Draw.text(bb, middle, top - px(8), c.value, { base = true, face = "small", align = "center", max = cell_w })
             end
-            local shift = c.opens and not by_sub and px(10) or 0
+            local shift = c.opens and px(10) or 0
             local label_w = Draw.caption(bb, middle - shift, bottom + px(19), label,
                 { align = "center", max = tight and not c.short and 2 * cell_w or cell_w - 2 * shift })
-            if c.opens and not by_sub then
+            if c.opens then
                 Draw.icon(bb, middle - shift + math.floor(label_w / 2) + px(9), bottom + px(15), "caret-right", 18)
             end
             if c.current and label_w > 0 then bb:paintRect(middle - math.floor(label_w / 2), bottom + px(22), label_w, px(1.5), Draw.ink) end
             if c.sub then
-                local sample = c.sub_style and samples and not by_sub
-                local chevron = c.opens and by_sub
-                local at = middle + (sample and math.floor((size + px(5)) / 2) or chevron and -px(10) or 0)
-                local sub_w = Draw.text(bb, at, bottom + px(41), c.sub, { base = true, face = "small", align = "center", max = cell_w - px(chevron and 20 or 2) }).w
-                if chevron then Draw.icon(bb, at + math.floor(sub_w / 2) + px(9), bottom + px(37), "caret-right", 18) end
+                local sample = c.sub_style and samples
+                local at = middle + (sample and math.floor((size + px(5)) / 2) or 0)
+                local sub_w = Draw.text(bb, at, bottom + px(41), c.sub, { base = true, face = "small", align = "center", max = cell_w - px(2) }).w
                 if sample then page:fill(bb, at - math.floor(sub_w / 2) - px(5) - size, bottom + px(41) - size, size, size, c.sub_style) end
             end
         end)

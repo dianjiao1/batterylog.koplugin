@@ -186,6 +186,11 @@ function Page:layout()
         if #self.pages == 1 or not def.fit or compact == 2 then break end
         freeBlocks(def)
     end
+    for i, placements in ipairs(self.pages) do
+        for _, placement in ipairs(placements) do
+            if placement.block.selected then self.page_no = i end
+        end
+    end
     self.header = Geom:new{ x = 0, y = 0, w = w, h = top }
     self.tabs = self.def.tabs and Geom:new{ x = 0, y = bottom, w = w, h = tabs_h } or nil
     self.footer = #self.pages > 1 and Geom:new{ x = 0, y = bottom - pager_h, w = w, h = pager_h } or nil
@@ -241,6 +246,7 @@ function Page:paintTo(bb, x, y)
     self.colored = false
     bb:paintRect(x, y, self.dimen.w, self.dimen.h, Draw.paper)
     for __, p in ipairs(self.pages[self.page_no]) do
+        if p.block.selected then bb:paintRect(x + p.x, y + p.y, p.w, p.h, Draw.band) end
         p.block.paint(bb, x + p.x, y + p.y, p.w, p.h, self)
     end
     if self.split then
@@ -346,6 +352,12 @@ function Page:onTapPage(_arg, ges)
 end
 
 function Page:onSwipe(_arg, ges)
+    if self.def.swipe_period and (ges.direction == "west" or ges.direction == "east") then
+        local move = self.def.back
+        if ges.direction == "west" then move = self.def.forward end
+        if move then move(self) end
+        return true
+    end
     if ges.direction == "west" or ges.direction == "north" then return self:turn(1) end
     if ges.direction == "east" then return self:turn(-1) end
     if ges.direction == "south" then self:onGoBack() end

@@ -269,7 +269,9 @@ function Analysis.coverage(store, since, till)
             if v[4] == 1 then gauge = gauge + duration else percent = percent + duration end
         end
     end)
-    return { known = seen, missing = till - since - seen, gauge = gauge, percent = percent }
+    local missing = till - since - seen
+    local before = math.min(missing, math.max(0, (Analysis.firstTime(store) or till) - since))
+    return { known = seen, missing = missing, before = before, gaps = missing - before, gauge = gauge, percent = percent }
 end
 
 --- Totals per mode: { awake = { secs, drop, rate }, sleep = ..., closed = ... }

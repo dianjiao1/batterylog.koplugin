@@ -38,12 +38,12 @@ you in the book or closes it, Battery log closes too.
 
 Open **Overview → ⋯** for battery diagnostics. Jump to the latest sleep of at least an hour, compare
 frontlight or Wi-Fi use while reading, or compare the last seven days with the previous seven.
-**Reading drain over time** compares twelve 30-day periods. Different reading habits can change these rates,
+**Reading drain over time** shows six 30-day periods at a time. Use the arrows for the previous six. Different reading habits can change these rates,
 so a rise alone does not show battery wear.
 
 **Reading left and measurements** shows the reading time and estimated rate error behind the forecast.
 The other measurements follow the period selected under **Used per hour**. They show how much time was
-recorded, how much is missing, how many sleeps fell entirely within the period, and how often the plugin
+recorded, how much preceded recording, how much is missing since then, how many sleeps fell entirely within the period, and how often the plugin
 used the fuel gauge or the battery percentage. Opening a shortcut leaves your saved filters in place.
 
 Now read as usual. Expect the first estimates after about a day and the first tips after about a week.
@@ -82,7 +82,8 @@ warning to see that sleep and, if the plugin can tell, the likely cause. Here Wi
 the battery lost 16% instead of about 1%. Once you have opened that sleep, the warning goes away.
 
 **Asleep** lists the past year's sleeps of an hour or more, except while charging. Sort it by date or by how much
-each one cost.
+each one cost. Tap **Unusual** or the **More than usual** count to see just the outliers.
+The sleep details show CPU time to help identify busy processes. CPU time cannot tell you the exact battery use of a process.
 
 <p>
 <img src="screenshots/bad-night.png" width="260" alt="Lost 16% in 8.8 h, usually about 1%. Wi-Fi was busy, the likely cause">
@@ -91,7 +92,7 @@ each one cost.
 
 ### "How much does the light cost? And Wi-Fi?"
 
-**Causes** says what the light adds, or Wi-Fi, and what you can do about it. The bars show the battery used per
+**Causes** says what the light adds, or Wi-Fi, and what you can do about it. The insight uses the last 60 days of reading. The activity and period controls apply to the bars below them, which show the battery used per
 hour at each light level, or with Wi-Fi on and off. A fair comparison changes one thing at a time, so tap a bar to
 split it by the other: the picture on the right compares Wi-Fi on and off at the same light level.
 
@@ -102,11 +103,11 @@ split it by the other: the picture on the right compares Wi-Fi on and off at the
 
 ### "Where did today's battery go?"
 
-**Days** shows a week at a time and splits each day into use and sleep. Tap a day for its timeline. Earlier weeks
-are shown below; tap one to open it. The averages a day leave out today and the day recording began, which aren't
+**Days** shows a week at a time and splits each day into use and sleep. Tap a day for its timeline, then tap the chart to highlight a matching event.
+Swipe right for an older week and left for a newer one. You can also tap a week marked with a chevron below the daily chart. The averages a day leave out today and the day recording began, which aren't
 full days. **Level** draws the battery level itself. A line marks the latest reading; tap
 elsewhere on the chart to move it, and the text below gives the time, the level and what the device was doing. It
-also shows when you plugged the device in and unplugged it.
+also shows when you plugged the device in and unplugged it. **Year** groups charge counts into 30-day periods. The oldest period may be shorter.
 
 <p>
 <img src="screenshots/days.png" width="260" alt="Battery used each day, split into in use and asleep">
@@ -132,8 +133,7 @@ costs more, and the page points to that one bad night.
 
 ### "Is my battery wearing out?"
 
-A **Complete** cycle has records from unplugging to plugging in again without gaps. A **Partial** cycle
-includes an ongoing discharge or one with missing observations.
+A **Complete** cycle has records from unplugging to plugging in again without gaps. The ongoing cycle is **Current**. A past cycle with missing observations is **Incomplete**. Tap a cycle to see its chart.
 
 **Advanced → Charge cycles** shows how long each charge lasted, and how long a full one would have. If the
 numbers fall over the months, your battery may be aging. You may also just be reading more, or with a brighter
@@ -154,13 +154,13 @@ light and Wi-Fi at one value each. If a bar is only an outline, it has too littl
 
 <img src="screenshots/explore.png" width="260" alt="Explore: drain by light and Wi-Fi together, with error margins">
 
-To work on a computer instead, choose **Advanced → Save data for a computer**. It writes three CSV files to
+To work on a computer instead, choose **Advanced → Save CSV files**. It writes three CSV files to
 `koreader/batterylog/`. Start with `intervals.csv`: each row is a stretch of time, what the device was doing, and
 how far the battery fell.
 
 **Before you share these files,** know what is in them: when you used your device and when it slept, its model, the
-processes that ran, and any book titles still in the log. Choose **Advanced → Save CSV files without book titles**
-to leave the title fields blank. Both options replace the same three files. Deleting the log leaves exports in place.
+processes that ran, and, if you enable **Include recorded book titles**, any titles still in the log.
+The switch starts off each time you open the export page. Each save replaces the same three files. Deleting the log leaves exports in place.
 
 ## Settings
 

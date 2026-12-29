@@ -143,6 +143,7 @@ function Dashboard:tab(key, build)
         self.main = open(with_tabs)
         -- these hold on to the page, and to the book it was opened from
         self.main.on_close = function()
+            self.setProcesses = nil
             self.main, self.extra, self.year_rates, self.status, self.setRecording = nil, nil, nil, nil, nil
         end
     end
@@ -339,16 +340,18 @@ function Dashboard:levelPage(initial_days, cycle_list, index)
         elseif not selected and first and first > from + (to - from) / 50 then
             hint = T(_("Recording began %1."), Text.date(first))
         end
-        local blocks = { self.periodButtons(days, function(value, page)
-            days, back, prefs.level_days = value, 0, value
-            load()
-            page:rebuild()
-        end, nil, nil, CHARGE),
-            Block.pager{ prev = older, next = newer,
+        local blocks = {}
+        if not cycle_list then
+            add(blocks, self.periodButtons(days, function(value, page)
+                days, back, prefs.level_days = value, 0, value
+                load()
+                page:rebuild()
+            end, nil, nil, CHARGE))
+        end
+        add(blocks, Block.pager{ prev = older, next = newer,
                 text = title or back == 0 and self.periodLabel(days)
                     or days == YEAR and Text.month(from) .. " – " .. Text.month(to)
-                    or Text.date(from) .. " – " .. Text.date(to) } }
-        if cycle_list then table.remove(blocks, 1) end
+                    or Text.date(from) .. " – " .. Text.date(to) })
         local chart = Block.level{ timeline = timeline, from = from, to = to, strip = strip, min = counts and 160 or nil,
             selected = selected or latest,
             now = live, marks = marks,
@@ -374,13 +377,14 @@ end
 ------------------------------------------------------------ days
 
 function Dashboard:dayPage(day)
+    local selected
     return open(function()
         local next_day = Text.dayStart(day, 1)
         local timeline = Analysis.timeline(self.store, day, next_day)
         local totals = Analysis.totals(self.store, day, next_day)
         local function go(to)
             return function(page)
-                day = to
+                day, selected = to, nil
                 page:rebuild()
             end
         end
@@ -396,16 +400,28 @@ function Dashboard:dayPage(day)
         elseif not cells then
             add(blocks, Block.text(_("Nothing was recorded on this day.")))
         end
-        if #timeline > 0 then
-            add(blocks, Block.level{ timeline = timeline, from = day, to = next_day, min = 200, strip = true,
-                                     now = next_day > os.time() },
-                stateLegend(timeline, true),
-                Block.band(_("In detail")))
-        end
-        for __, s in ipairs(Analysis.stretches(timeline, function(r)
+        local stretches = Analysis.stretches(timeline, function(r)
             if r.state ~= "awake" then return r.state end
             return "awake" .. (r.fl_pct or "?") .. ((r.wifi or 0) > 0 and "w" or "")
-        end)) do
+        end)
+        local function selectTime(ts, page)
+            -- Only select stretches that have a corresponding detail row.
+            for _, s in ipairs(stretches) do
+                local start, stop = math.max(day, s.start_ts), math.min(next_day, s.end_ts)
+                if stop - start >= 60 and ts >= start and ts < stop then
+                    selected = math.floor(ts)
+                    page:rebuild()
+                    return
+                end
+            end
+        end
+        if #timeline > 0 then
+            add(blocks, Block.level{ timeline = timeline, from = day, to = next_day, min = 200, strip = true,
+                                     now = next_day > os.time(), selected = selected, on_tap = selectTime },
+                stateLegend(timeline, true),
+                Block.band(_("In detail"), selected and T(_("Selected · %1"), Text.time(selected)) or _("Select a time above")))
+        end
+        for __, s in ipairs(stretches) do
             if math.min(s.end_ts, next_day) - math.max(s.start_ts, day) >= 60 then
                 -- a stretch that crosses midnight is given whole
                 local sub, before, after = {}, s.start_ts < day, s.end_ts > next_day
@@ -415,11 +431,12 @@ function Dashboard:dayPage(day)
                 sub[#sub + 1] = whole and T(_("%1 in all"), Text.duration(s.secs)) or Text.duration(s.secs)
                 if s.state == "awake" then sub[#sub + 1] = Text.setting(s) end
                 if s.solid and s.state ~= "charging" then sub[#sub + 1] = Text.perHour(s.rate) end
-                add(blocks, Block.row{ text = Text.time(s.start_ts) .. " – " .. Text.time(s.end_ts) .. "  "
-                                              .. Text.state(s.state),
+                local row = Block.row{ text = Text.state(s.state) .. "   " .. Text.time(s.start_ts) .. " – " .. Text.time(s.end_ts),
                                        right = whole and s.state ~= "charging" and T(_("%1 in all"), Text.used(s))
                                            or Text.used(s),
-                                       sub = table.concat(sub, " · ") })
+                                       sub = table.concat(sub, " · ") }
+                row.selected = selected and selected >= s.start_ts and selected < s.end_ts
+                add(blocks, row)
             end
         end
         local procs = Analysis.processes(self.store, day, next_day)
@@ -438,32 +455,34 @@ function Dashboard:dayPage(day)
 end
 
 -- Seven days as standing bars, and the weeks before them to go back to.
-local WEEKS = 8
+local WEEKS, VISIBLE_WEEKS = 8, 4
 
 function Dashboard:daysPage()
     local days, first = {}, Analysis.firstTime(self.store)
+    local today = Text.dayStart(os.time())
+    local first_day = first and math.min(today, Text.dayStart(first))
     local loaded, loaded_from = 0, nil -- weeks
     -- a block of weeks at a time: cutting everything at each hour is slow
     local function load(weeks)
-        local from = Text.dayStart(os.time(), 1 - 7 * weeks)
+        local from = Text.dayStart(today, 1 - 7 * weeks)
+        local changed = {}
         for __, g in ipairs(Analysis.group(self.store, { by = { "day", "mode" }, since = from, till = loaded_from })) do
             local d = days[g.names[1]] or {}
-            days[g.names[1]] = d
+            days[g.names[1]], changed[d] = d, true
             d[g.names[2]] = g
         end
-        for __, d in pairs(days) do d.drop = Analysis.used(d) or 0 end
+        for d in pairs(changed) do d.drop = Analysis.used(d) or 0 end
         loaded, loaded_from = weeks, from
     end
     load(WEEKS)
     -- today and the day recording began are not whole days, and would pull "a day" down
-    local today, first_day = Text.dayStart(os.time()), first and Text.dayStart(first)
     local function week(back)
         -- n: days with something recorded; whole, drop and awake: whole days only
         local w = { drop = 0, awake = 0, n = 0, whole = 0, most = 0, modes = {} }
         for i = 1, 7 do
-            local ts = Text.dayStart(os.time(), i - 7 - 7 * back)
+            local ts = Text.dayStart(today, i - 7 - 7 * back)
             local d = days[os.date("%Y-%m-%d", ts)]
-            w[i] = { ts = ts, day = d }
+            if not first_day or ts >= first_day then w[#w + 1] = { ts = ts, day = d } end
             if d then
                 w.n, w.most = w.n + 1, math.max(w.most, d.drop)
                 if ts ~= today and ts ~= first_day then
@@ -473,7 +492,7 @@ function Dashboard:daysPage()
                 for __, mode in ipairs(Analysis.MODES) do w.modes[mode] = w.modes[mode] or d[mode] and true end
             end
         end
-        w.from, w.to = w[1].ts, w[7].ts
+        w.from, w.to = w[1] and w[1].ts, w[#w] and w[#w].ts
         return w
     end
     local back = 0
@@ -495,8 +514,8 @@ function Dashboard:daysPage()
                 local g = d.day and d.day[mode]
                 if g and now.most > 0 then parts[#parts + 1] = { math.max(0, g.drop) / now.most, mode } end
             end
-            items[i] = { label = d.ts == Text.dayStart(os.time()) and _("Today") or os.date("%a", d.ts),
-                         short = os.date("%a", d.ts), parts = parts, empty = not d.day,
+            items[i] = { label = d.ts == today and _("Today*") or os.date("%a", d.ts),
+                         short = os.date("%a", d.ts) .. (d.ts == today and "*" or ""), parts = parts, empty = not d.day,
                          value = d.day and Text.percent(d.day.drop),
                          sub = d.day and Text.duration(d.day.awake and d.day.awake.secs or 0) or nil,
                          sub_style = "awake", opens = d.day and true or nil,
@@ -505,8 +524,10 @@ function Dashboard:daysPage()
         for __, mode in ipairs(Analysis.MODES) do
             if now.modes[mode] then legend[#legend + 1] = { style = mode, label = Text.state(mode) } end
         end
-        local blocks = { Block.pager{ prev = older, next = newer,
-            text = back == 0 and _("Last 7 days") or Text.date(now.from) .. " – " .. Text.date(now.to) } }
+        if back == 0 then legend[#legend + 1] = { label = _("* Today so far") } end
+        local range = back == 0 and #now == 7 and _("Last 7 days") or Text.shortDate(now.from) .. " – " .. Text.date(now.to)
+        if older or newer then range = T(_("%1 · Swipe for weeks"), range) end
+        local blocks = { Block.pager{ prev = older, next = newer, text = range } }
         local wide, chart = isWide(), nil
         if now.n == 0 then
             add(blocks, Block.text(first and first < self.since(2) and _("Nothing was recorded in this week.") or _("Nothing yet. Come back tomorrow.")))
@@ -530,23 +551,31 @@ function Dashboard:daysPage()
                   detail = Text.day(heaviest.ts) },
             }, { size = "compact" }))
         end
+        -- Show the group of four containing the selected week, even deep in history.
         local weeks, most = {}, 0
-        for i = 1, WEEKS do
-            weeks[i] = week(WEEKS - i)
-            most = math.max(most, weeks[i].whole > 0 and weeks[i].drop / weeks[i].whole or 0)
+        local newest = back - back % VISIBLE_WEEKS
+        for offset = newest + VISIBLE_WEEKS - 1, newest, -1 do
+            local w = week(offset)
+            if w.from then
+                w.offset = offset
+                weeks[#weeks + 1] = w
+                most = math.max(most, w.whole > 0 and w.drop / w.whole or 0)
+            end
         end
-        if first and first < weeks[WEEKS].from then
+        if first and (older or newer) then
             items = {}
             for i, w in ipairs(weeks) do
-                local to = WEEKS - i
-                items[i] = { label = Text.shortDate(w.from), empty = w.whole == 0, current = to == back,
+                local to = w.offset
+                local opens = w.n > 0 and to ~= back
+                items[i] = { label = Text.shortDate(w.from), short = os.date("%d", w.from),
+                             empty = w.whole == 0, current = to == back, opens = opens,
                              value = w.whole > 0 and Text.percent(w.drop / w.whole) or nil,
                              parts = most > 0 and w.whole > 0 and { { w.drop / w.whole / most, to == back and "awake" or "other" } } or nil,
-                             tap = w.n > 0 and to ~= back and go(to) or nil }
+                             tap = opens and go(to) or nil }
             end
-            add(blocks, Block.band(_("Used a day, by week")), Block.columns(items, 130))
+            add(blocks, Block.band(_("Used a day, by week"), #weeks > 1 and _("Select a week") or nil), Block.columns(items, 130))
         end
-        return { title = _("Day by day"), blocks = blocks, side = wide and chart or nil, back = older, forward = newer }
+        return { title = _("Day by day"), swipe_period = true, blocks = blocks, side = wide and chart or nil, back = older, forward = newer }
     end)
 end
 
@@ -599,12 +628,15 @@ function Dashboard:sleepPage(s)
                 page:rebuild()
             end })
         elseif procs then
-            add(blocks, Block.band(_("Processor time an hour while asleep")))
+            add(blocks, Block.band(_("Process"), _("CPU time per hour")))
             for i = 1, math.min(6, #procs) do
                 local p = procs[i]
-                add(blocks, Block.row{ text = p.name, value = T(_("%1 s, usually %2 s"), Text.number(p.per_hour),
-                    Text.number(p.usual)) })
+                local name = Text.processName(p.name)
+                add(blocks, Block.row{ text = name or p.name, sub = name and p.name,
+                    value = T(_("%1 s, usually %2 s"), Text.number(p.per_hour), Text.number(p.usual)) })
             end
+            add(blocks, Block.text(_("CPU time shows which processes were busy. It cannot tell how much battery each used."),
+                { face = "small" }))
         end
         return { title = Text.span(s.start_ts, s.end_ts), blocks = blocks }
     end)
@@ -615,12 +647,14 @@ function Dashboard:sleepsPage()
     local last, unusual = sleeps[#sleeps], 0
     for __, s in ipairs(sleeps) do unusual = unusual + (s.unusual and 1 or 0) end
     local usual = Analysis.total(self.store, { filters = { mode = "sleep" }, since = self.since(60) })
+    local only_unusual = false
     return self:tab("sleeps", function()
         local worst = self.prefs.sleeps_worst
-        Analysis.sortSleeps(sleeps, worst)
+        Analysis.sortSleeps(sleeps, not only_unusual and worst)
         local function sort(value)
             return function(page)
-                self.prefs.sleeps_worst = value
+                only_unusual = value == "unusual"
+                if not only_unusual then self.prefs.sleeps_worst = value end
                 page:rebuild()
             end
         end
@@ -634,22 +668,30 @@ function Dashboard:sleepsPage()
                   tap = function() self:sleepPage(last) end },
                 usualCell(_("In 8 hours"), night, _("lost on average")),
                 { caption = _("More than usual"), figure = tostring(unusual),
-                  unit = T(_("of %1 times"), #sleeps) },
+                  unit = T(_("of %1 times"), #sleeps), tap = sort("unusual") },
             })
         end
         add(blocks, Block.segments{
-            { text = _("Newest first"), selected = not worst, tap = worst and sort(false) },
-            { text = _("Most lost first"), selected = worst, tap = not worst and sort(true) } })
-        if #sleeps == 0 then add(blocks, Block.text(_("Nothing yet: it has not slept for an hour or more."))) end
-        if #sleeps > 0 then add(blocks, Block.band(_("Each time"), _("lost"))) end
-        for __, s in ipairs(sleeps) do
-            add(blocks, Block.row{ mark = s.unusual, figure = Text.lost(s.drop), unit = "%", sub = "",
-                tap = function() self:sleepPage(s) end,
-                fill = function(r)
-                    local verdict = sleepVerdict(s)
-                    r.text = Text.span(s.start_ts, s.end_ts)
-                    r.sub = Text.duration(s.secs) .. (verdict and " · " .. verdict or "")
-                end })
+            { text = _("Newest first"), selected = not only_unusual and not worst, tap = sort(false) },
+            { text = _("Most lost"), selected = not only_unusual and worst, tap = sort(true) },
+            { text = _("Unusual"), selected = only_unusual, tap = sort("unusual") } })
+        if not last then
+            add(blocks, Block.text(_("Nothing yet: it has not slept for an hour or more.")))
+        elseif only_unusual and unusual == 0 then
+            add(blocks, Block.text(last.usual and _("No unusual sleeps in this period.")
+                or _("At least five long sleeps are needed to establish your usual drain.")))
+        else
+            add(blocks, Block.band(only_unusual and _("Unusual sleeps") or _("Each time"), _("lost")))
+        end
+        for _, s in ipairs(sleeps) do
+            if not only_unusual or s.unusual then
+                add(blocks, Block.row{ mark = s.unusual, figure = Text.lost(s.drop), unit = "%", sub = "",
+                    tap = function() self:sleepPage(s) end,
+                    fill = function(r)
+                        r.text = Text.span(s.start_ts, s.end_ts)
+                        r.sub = Text.duration(s.secs) .. " · " .. Text.perHour(s.rate)
+                    end })
+            end
         end
         return { title = _("While asleep"), subtitle = self.periodLabel(YEAR), blocks = blocks }
     end)
@@ -706,7 +748,7 @@ function Dashboard:costPage(by, held, scope)
                 { text = _("Light"), selected = by ~= "wifi", tap = by == "wifi" and function() self:costPage("brightness", nil, scope) end },
                 { text = _("Wi-Fi"), selected = by == "wifi", tap = by ~= "wifi" and function() self:costPage("wifi", nil, scope) end },
             }))
-            if #groups > 0 then
+            if self.extra[by == "wifi" and "wifi" or "light"] or #groups > 0 then
                 local said, why = answer(by, self.extra)
                 add(blocks, Block.band(by == "wifi" and _("What Wi-Fi adds") or _("What light adds"), _("while reading, last 60 days"), { short = _("last 60 days") }),
                     Block.statement{ { said, "row" }, { why } })
@@ -731,6 +773,14 @@ function Dashboard:costPage(by, held, scope)
         end
         local wide = isWide() and #groups > 0
         if not wide then add(blocks, chart[1]) end
+        local function controls()
+            add(blocks,
+                Block.segments({ { text = _("While reading"), selected = not all_use, tap = all_use and set("all_use", false) },
+                                 { text = _("Everything"), selected = all_use, tap = not all_use and set("all_use", true) } },
+                               _("During"), true),
+                self.periodButtons(days, function(value, page) set("cost_days", value)(page) end, 1, _("Period")))
+        end
+        if not held then controls() end
         if #groups == 0 then
             local first = Analysis.firstTime(self.store)
             add(blocks, Block.text((held or first and first < self.since(2)) and _("Nothing in this time.")
@@ -742,11 +792,7 @@ function Dashboard:costPage(by, held, scope)
             if not wide then add(blocks, chart[2]) end
             add(blocks, Block.text(hint, { face = "small" }))
         end
-        add(blocks,
-            Block.segments({ { text = _("While reading"), selected = not all_use, tap = all_use and set("all_use", false) },
-                             { text = _("Everything"), selected = all_use, tap = not all_use and set("all_use", true) } },
-                           _("During"), true),
-            self.periodButtons(days, function(value, page) set("cost_days", value)(page) end, 1, _("Period")))
+        if held then controls() end
         return { title = held and (by == "wifi" and _("With and without Wi-Fi") or _("By light"))
                      or _("What uses battery"), blocks = blocks, side = wide and chart or nil }
     end

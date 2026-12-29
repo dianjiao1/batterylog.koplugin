@@ -7,6 +7,16 @@ local T = require("ffi/util").template
 
 local Text = {}
 
+local process_names = {
+    ["reader.lua"] = _("KOReader"),
+    wpa_supplicant = _("Wi-Fi service"),
+    kworker = _("Kernel worker"),
+    powerd = _("Power management"),
+    syslogd = _("System logging"),
+}
+
+function Text.processName(name) return process_names[name] end
+
 -- one decimal below 10, none above, and no ".0"
 local function number(n)
     local s = string.format(math.abs(n) < 9.95 and "%.1f" or "%.0f", n)
