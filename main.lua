@@ -1,7 +1,7 @@
 -- Battery log: records what the device was doing next to its battery level, so
 -- drain can be compared across brightness, Wi-Fi, screen in use and so on.
 --
--- It sets no timers, so it never wakes the device or keeps it from standing by.
+-- It sets no repeating timers, so it never wakes the device or keeps it from standing by.
 -- It samples when something changes (sleep, wake, charger, light, Wi-Fi, book,
 -- screen) and, on a touch or button press, if the last sample is old enough.
 
@@ -14,7 +14,7 @@ local WidgetContainer = require("ui/widget/container/widgetcontainer")
 local logger = require("logger")
 local time = require("ui/time")
 local util = require("util")
-local _ = require("gettext")
+local _ = require("bl_gettext")
 local T = require("ffi/util").template
 
 local Collector = require("bl_collector")
@@ -96,7 +96,8 @@ end
 local store -- keeps rows that couldn't be written yet, also while recording is off
 
 local function getStore()
-    store = store or Store.new(DataStorage:getSettingsDir() .. "/batterylog.sqlite3", Device:canUseWAL())
+    store = store or Store.new(DataStorage:getSettingsDir() .. "/batterylog.sqlite3", Device:canUseWAL(),
+        function() settings().damaged = true end) -- to say so when Battery log is next opened
     return store
 end
 
@@ -225,6 +226,12 @@ function BatteryLog:onShowBatteryLog()
             status = function() return self:status() end,
             setRecording = function(on) self:setRecording(on) end,
         }
+        if settings().damaged then
+            settings().damaged = nil
+            UIManager:show(require("ui/widget/infomessage"):new{
+                text = _("The file with your records was damaged, so Battery log has started a new one.\n\n"
+                    .. "The old one is kept in koreader/settings, as batterylog.sqlite3.damaged.") })
+        end
     end)
     if not ok then
         logger.warn("batterylog: dashboard:", err)
@@ -302,20 +309,25 @@ function BatteryLog:addToMainMenu(menu_items)
                 text = _("Delete all recorded data"),
                 keep_menu_open = true,
                 callback = function()
-                    local first = require("bl_analysis").firstTime(getStore())
+                    -- deleting is also the way out when the records can't be read
+                    local ok, first = pcall(require("bl_analysis").firstTime, getStore())
                     local InfoMessage = require("ui/widget/infomessage")
-                    if not first then
+                    if ok and not first and not getStore():hasDamaged() then
                         UIManager:show(InfoMessage:new{ text = _("Nothing has been recorded yet.") })
                         return
                     end
                     UIManager:show(require("ui/widget/confirmbox"):new{
-                        text = T(_("Delete everything recorded since %1? This can't be undone.\n\n"
+                        text = ok and first and T(_("Delete everything recorded since %1? This can't be undone.\n\n"
                             .. "To keep a copy, first choose Save data for a computer on Battery log's Advanced page."),
-                            require("bl_text").shortDate(first) .. os.date(" %Y", first)),
+                            require("bl_text").shortDate(first) .. os.date(" %Y", first))
+                            or _("Delete everything recorded? This can't be undone."),
                         ok_text = _("Delete all records"),
                         ok_callback = function()
-                            getStore():clear()
-                            UIManager:show(InfoMessage:new{ text = _("All records deleted.") })
+                            require("bl_page").guard(function()
+                                getStore():clear()
+                                settings().damaged = nil
+                                UIManager:show(InfoMessage:new{ text = _("All records deleted.") })
+                            end)
                         end,
                     })
                 end,

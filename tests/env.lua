@@ -19,12 +19,16 @@ int sqlite3_reset(sqlite3_stmt*); int sqlite3_clear_bindings(sqlite3_stmt*);
 int sqlite3_stmt_status(sqlite3_stmt*, int, int);
 int sqlite3_column_count(sqlite3_stmt*); int sqlite3_column_type(sqlite3_stmt*, int);
 const char* sqlite3_column_name(sqlite3_stmt*, int);
-double sqlite3_column_double(sqlite3_stmt*, int); const char* sqlite3_column_text(sqlite3_stmt*, int);
+double sqlite3_column_double(sqlite3_stmt*, int); int64_t sqlite3_column_int64(sqlite3_stmt*, int); const char* sqlite3_column_text(sqlite3_stmt*, int);
 int sqlite3_bind_double(sqlite3_stmt*, int, double);
 int sqlite3_bind_text(sqlite3_stmt*, int, const char*, int, intptr_t);
 ]]
 local ok, C = pcall(ffi.load, "sqlite3")
 if not ok then C = ffi.load("libsqlite3.so.0") end
+
+-- the same days and nights wherever the tests run
+ffi.C.setenv("TZ", "UTC", 1)
+ffi.C.tzset()
 
 local Conn, Stmt = {}, {}
 Conn.__index, Stmt.__index = Conn, Stmt
@@ -55,6 +59,7 @@ function Stmt:step(row, header)
         if header then header[i] = ffi.string(C.sqlite3_column_name(self.s, i - 1)) end
         local kind = C.sqlite3_column_type(self.s, i - 1)
         if kind == 3 then row[i] = ffi.string(C.sqlite3_column_text(self.s, i - 1))
+        elseif kind == 1 then row[i] = C.sqlite3_column_int64(self.s, i - 1) -- not a Lua number there either
         elseif kind ~= 5 then row[i] = C.sqlite3_column_double(self.s, i - 1) end
     end
     return row
@@ -85,7 +90,12 @@ end })
 local real_time = os.time
 os.time = function(t) if t then return real_time(t) end return Env.now end
 
-G_reader_settings = { isTrue = function() return false end }
+local saved = {}
+G_reader_settings = { isTrue = function() return false end, readSetting = function(_, key, default)
+    if saved[key] == nil then saved[key] = default end
+    return saved[key]
+end }
+Env.saved = saved
 provide("gettext", setmetatable({}, { __call = function(_, s) return s end }))
 provide("ffi/util", { template = function(s, ...)
     local args = { ... }
@@ -96,7 +106,19 @@ provide("device", { screen = {
     getWidth = function() return Env.w end, getHeight = function() return Env.h end,
     getDPI = function() return 300 end, scaleBySize = function(_, n) return math.floor(n * 1.8 + 0.5) end,
     getRotationMode = function() return 0 end,
-}, isTouchDevice = function() return true end, hasKeys = function() return false end })
+}, isTouchDevice = function() return true end, hasKeys = function() return false end,
+    model = "test", isKobo = function() return false end, canUseWAL = function() return false end,
+    hasFrontlight = function() return true end, hasNaturalLight = function() return false end,
+    getPowerDevice = function()
+        return { fl_intensity = 12, fl_max = 24, isFrontlightOn = function() return true end,
+                 getCapacityHW = function() return 70 end, isCharging = function() return false end,
+                 isCharged = function() return false end }
+    end })
+-- for main.lua
+provide("datastorage", { getSettingsDir = function() return Env.dir end, getFullDataDir = function() return Env.dir end })
+provide("dispatcher", { registerAction = function() end })
+provide("ui/network/manager", { isWifiOn = function() return true end, isConnected = function() return true end })
+provide("util", { getFileNameSuffix = function(file) return file:match("%.(%w+)$") end })
 local plain = { new = function(_, t) return t end }
 provide("ui/geometry", plain)
 provide("ui/gesturerange", plain)
@@ -128,6 +150,7 @@ function Container:new(t)
     return t
 end
 provide("ui/widget/container/inputcontainer", Container)
+provide("ui/widget/container/widgetcontainer", Container)
 
 -- what a page itself listens to, wherever on it the touch was
 function Container:onGesture(ges)
@@ -136,8 +159,12 @@ function Container:onGesture(ges)
 end
 
 local clock = 0 -- a second later each time, so that no tap comes too soon
-provide("ui/time", { now = function() clock = clock + 1000 return clock end, ms = function(n) return n end })
+provide("ui/time", { now = function() clock = clock + 1000 return clock end, ms = function(n) return n end,
+    boottime_or_realtime_coarse = function() return Env.now end, to_s = function(t) return t end })
 provide("ui/uimanager", {
+    _window_stack = {}, event_hook = { registerWidget = function() end },
+    unschedule = function(_, fn) if Env.later == fn then Env.later = nil end end,
+    scheduleIn = function(_, _secs, fn) Env.later = fn end,
     show = function(_, w)
         if w.onShow then
             table.insert(Env.stack, w)
@@ -177,16 +204,26 @@ provide("ui/widget/textboxwidget", { new = function(_, t)
              free = function() end, paintTo = function(_, _bb, x, y) note("text", t.text, x, y) end }
 end })
 
-local Draw = { face = setmetatable({}, { __index = function(_, k) return k end }) }
+local FACES = { huge = 1, figure = 1, compact = 1, row = 1, title = 1, normal = 1, small = 1, caption = 1 }
+local Draw = { face = setmetatable({}, { __index = function(_, k)
+    assert(FACES[k], "no such face: " .. tostring(k))
+    return k
+end }) }
 function Draw.px(n) return math.floor(n * 1.8 + 0.5) end
 function Draw.mm(n) return math.ceil(n * 300 / 25.4) end
-for _, name in ipairs({ "across", "down", "dots", "icon", "invert", "warning", "free" }) do Draw[name] = function() end end
+for _, name in ipairs({ "across", "down", "dots", "invert", "warning", "free" }) do Draw[name] = function() end end
+local HERE = arg[0]:match("^(.*/)") or "./"
+function Draw.icon(_bb, _x, _y, name)
+    local f = assert(io.open(HERE .. "../icons/" .. tostring(name) .. ".svg"))
+    f:close()
+end
 function Draw.fill(_bb, x, y, w, h, style)
     assert(w == w and h == h and x == x, "a bar without a size")
     note("fill", style, x, y)
     return Env.color
 end
 function Draw.text(bb, x, y, text, opts)
+    assert(not (opts and opts.face) or FACES[opts.face], "no such face")
     if bb then note("text", assert(text), x, y) end
     return { w = math.min(#text * 16, opts and opts.max or math.huge), h = 36 }
 end

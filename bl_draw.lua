@@ -52,12 +52,12 @@ local px = Draw.px
 
 -- gray: on black-and-white. color: instead of it, far apart in brightness as
 -- well as hue, since Kaleido screens wash colours out. hatch: black stripes on
--- top. outline: a border only. "rough" marks a figure there's too little data for.
+-- top. dots: black dots on it, between two thin lines. outline: a border only. "rough" marks a figure there's too little data for.
 local STYLES = {
     awake = { gray = Blitbuffer.COLOR_BLACK, color = "#0A4A9C" },
     sleep = { gray = Blitbuffer.COLOR_GRAY, color = "#9ED8A8" },
     charging = { gray = Blitbuffer.COLOR_WHITE, color = "#FFB648", hatch = true },
-    closed = { gray = Blitbuffer.COLOR_GRAY_5 },
+    closed = { gray = Blitbuffer.COLOR_WHITE, dots = true },
     other = { gray = Blitbuffer.COLOR_WHITE, outline = true }, -- not the one it's about
     rough = { gray = Blitbuffer.COLOR_WHITE, outline = true },
 }
@@ -77,6 +77,18 @@ function Draw.fill(bb, x, y, w, h, style)
         bb:paintRect(x, y, w, h, s.gray)
     end
     if s.hatch then bb:hatchRect(x, y, w, h, px(2), Blitbuffer.COLOR_BLACK) end
+    if s.dots then
+        local size, step = px(1.5), px(5)
+        local row = 0
+        for at = y + px(3), y + h - size - px(1), step do
+            for left = x + (row % 2 == 0 and px(1) or px(1) + math.floor(step / 2)), x + w - size, step do
+                bb:paintRect(left, at, size, size, Blitbuffer.COLOR_BLACK)
+            end
+            row = row + 1
+        end
+        bb:paintRect(x, y, w, px(1), Draw.off)
+        bb:paintRect(x, y + h - px(1), w, px(1), Draw.off)
+    end
     if s.outline or s.hatch then bb:paintBorder(x, y, w, h, math.min(px(1), w, h), Blitbuffer.COLOR_BLACK) end
     return colored
 end
@@ -115,18 +127,28 @@ local function upper(text)
     return ok and Utf8Proc.uppercase_dumb and Utf8Proc.uppercase_dumb(text) or text:upper()
 end
 
---- A caption: spaced monospace capitals, cut off at max. y is the baseline.
+--- A caption: spaced monospace capitals, cut off at max with "…". y is the baseline.
 -- opts: max, align, color. Returns its width.
 function Draw.caption(bb, x, y, text, opts)
     opts = opts or {}
     local font, gap = Draw.face.caption, px(1)
     local glyphs, w = {}, 0
-    for __, char in ipairs(util.splitToChars(upper(text))) do
+    local function add(char)
         local g = RenderText:getGlyph(font, ffiUtil.utf8charcode(char) or 63)
-        if g then
-            if opts.max and w + g.ax > opts.max then break end
-            glyphs[#glyphs + 1] = g
-            w = w + g.ax + gap
+        if not g then return true end
+        if opts.max and w + g.ax > opts.max then return false end
+        glyphs[#glyphs + 1] = g
+        w = w + g.ax + gap
+        return true
+    end
+    for __, char in ipairs(util.splitToChars(upper(text))) do
+        if not add(char) then
+            while #glyphs > 0 do -- until there is room for the dots
+                w = w - table.remove(glyphs).ax - gap
+                local n = #glyphs
+                if add("…") and #glyphs > n then break end
+            end
+            break
         end
     end
     w = math.max(0, w - gap)

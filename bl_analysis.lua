@@ -3,7 +3,7 @@
 -- involve charging are left out, and so is time that wasn't recorded (modes
 -- "off" and "unknown") unless it is asked for.
 
-local _ = require("gettext")
+local _ = require("bl_gettext")
 local T = require("ffi/util").template
 
 local Analysis = {}
@@ -108,8 +108,11 @@ end
 
 local function quote(s) return "'" .. tostring(s):gsub("'", "''") .. "'" end
 
--- Only intervals that a rate can be worked out from.
-local USABLE = "secs > 0 AND secs < " .. 14 * DAY .. " AND drop_pct IS NOT NULL"
+-- Only intervals that a rate can be worked out from. A reader may lie in a drawer
+-- for months; what is longer than this comes from a clock that was wrong.
+local LONGEST = 366 * DAY
+local USABLE = string.format("secs > 0 AND secs < CASE WHEN mode IN ('sleep', 'closed') THEN %d ELSE %d END "
+    .. "AND drop_pct IS NOT NULL", LONGEST, 14 * DAY)
 
 -- The lowest or highest id with ts in a range, by the index. Ids and times run
 -- together except where the clock was moved, so a week next to the edge is
@@ -418,19 +421,24 @@ function Analysis.cycles(store, newest)
     local list = store:query("SELECT * FROM cycles ORDER BY first")
     local last, kept = list[#list], #list
     for __, r in ipairs(store:query(string.format([[
-            SELECT *, (SELECT batt FROM samples WHERE id = first) AS level_from,
+            SELECT *, (SELECT ts FROM samples WHERE id = first) AS start_ts,
+                   (SELECT ts FROM samples WHERE id = last + 1) AS end_ts,
+                   (SELECT batt FROM samples WHERE id = first) AS level_from,
                    (SELECT batt FROM samples WHERE id = last + 1) AS level_to,
                    (SELECT MAX(charging) FROM samples WHERE id IN (last + 1, last + 2)) AS plugged
-            FROM (SELECT MIN(start_ts) AS start_ts, MAX(end_ts) AS end_ts, MIN(id) AS first, MAX(id) AS last,
+            FROM (SELECT MIN(id) AS first, MAX(id) AS last,
+                         SUM(CASE WHEN secs BETWEEN 0 AND %d THEN secs ELSE 0 END) AS secs,
                          SUM(CASE WHEN mode = 'awake' THEN secs ELSE 0 END) AS awake, SUM(drop_pct) AS drop_sum
                   FROM (SELECT *, SUM(charging) OVER (ORDER BY id) AS cycle FROM intervals WHERE id > %d)
-                  WHERE charging = 0 GROUP BY cycle) ORDER BY first]], last and last.last or 0))) do
+                  WHERE charging = 0 GROUP BY cycle) ORDER BY first]], LONGEST, last and last.last or 0))) do
         r.drop_sum = r.drop_sum or 0
         local rise = last and (r.level_from or 0) - (last.level_to or 0)
         if last and last.plugged ~= 1 and rise <= 1 and r.first - last.last == 2 then
             -- the level only wavered: nothing was plugged in
             last.drop_sum = last.drop_sum + r.drop_sum - rise
             last.awake = last.awake + r.awake
+            local between_them = r.start_ts - last.end_ts
+            last.secs = last.secs + r.secs + (between_them > 0 and between_them <= LONGEST and between_them or 0)
             last.end_ts, last.last, last.level_to, last.plugged = r.end_ts, r.last, r.level_to, r.plugged
         else
             last = r
@@ -444,6 +452,9 @@ function Analysis.cycles(store, newest)
     local result = {}
     for i = #list, 1, -1 do
         local c = list[i]
+        -- the clock was put right on the way (a flat battery can set it to 1970):
+        -- the time that was measured still holds, and so does the later end
+        if math.abs(c.end_ts - c.start_ts - c.secs) > HOUR then c.start_ts = math.floor(c.end_ts - c.secs) end
         local drop, days = c.drop_sum, (c.end_ts - c.start_ts) / DAY
         c.current = i == #list and c.plugged ~= 1
         c.full_days = drop >= 20 and days * 100 / drop or nil

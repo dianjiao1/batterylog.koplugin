@@ -9,6 +9,9 @@ local Analysis, Collector = require("bl_analysis"), require("bl_collector")
 local Dashboard, Advanced = require("bl_dashboard"), require("bl_advanced")
 local Recorder, Store, Text = require("bl_recorder"), require("bl_store"), require("bl_text")
 
+local logger = require("logger")
+local warn = logger.warn -- fails the test, unless it expects one
+
 local HOUR, DAY = 3600, 86400
 local NOW = Env.now
 local tests, files = {}, {}
@@ -141,6 +144,8 @@ test("collector: battery, processor time and processes from the system's files",
     put("/sys/class/power_supply/mc13892_bat/capacity", "61\n")
     put("/sys/class/power_supply/mc13892_bat/charge_now", "910000\n")
     put("/sys/class/power_supply/mc13892_bat/temp", "253\n")
+    put("/proc/net/dev", "Inter-|   Receive  |  Transmit\n face |bytes packets errs\n"
+        .. "    lo: 9 9 0 0 0 0 0 0 9 9 0 0 0 0 0 0\n wlan0: 5000 40 0 0 0 0 0 0 700 30 0 0 0 0 0 0\n")
     put("/proc/stat", "cpu  100 0 200 5000 50 0 0 0 0 0\n")
     put("/proc/7/stat", "7 (a (b) c) S 1 1 1 0 0 0 0 0 0 0 150 50 0 0 20 0 1 0 900 0\n")
     Collector.root = root
@@ -154,6 +159,25 @@ test("collector: battery, processor time and processes from the system's files",
         near(row.temp, 25.3, "temperature")
         near(row.cpu_total, 3, "processor seconds")
         same(row.wifi, nil, "Wi-Fi, which can't be read here")
+        same(row.rx_total, 5000, "bytes received")
+        same(row.tx_total, 700, "bytes sent")
+        -- a light, Wi-Fi in each of its states, and a level that couldn't be read
+        local lit, on, connected = true, true, true
+        local env = { device = { hasFrontlight = function() return true end },
+            network = { isWifiOn = function() return on end, isConnected = function() return connected end },
+            powerd = { fl_intensity = 6, fl_max = 24, isFrontlightOn = function() return lit end,
+                       getCapacityHW = function() return 0 end } }
+        row = Collector.read(env)
+        same(row.batt, nil, "a level of 0 is a failed read")
+        same(row.charging, nil, "charging, which can't be read here")
+        same(row.fl_pct, 25, "light")
+        same(row.wifi, 2, "Wi-Fi connected")
+        lit, connected = false, false
+        row = Collector.read(env)
+        same(row.fl_pct, 0, "light off")
+        same(row.wifi, 1, "Wi-Fi on, not connected")
+        on = false
+        same(Collector.read(env).wifi, 0, "Wi-Fi off")
         local procs = Collector.processes()
         same(procs["7:900"].name, "a (b) c", "process name")
         same(procs["7:900"].ticks, 200, "process ticks")
@@ -282,7 +306,173 @@ test("recorder: a touch takes a sample only when the screen changed or time has 
     same(#store.samples, 2, "after 2 minutes")
 end)
 
+test("recorder: after waking it is in use again, and each count starts anew", function()
+    local store = newStore()
+    local r = newRecorder(store)
+    local device = r.recorder.env.device
+    r.go(0, "start")
+    r.recorder.page_turns = 7
+    device.total_standby_time = 40
+    r.go(600, "suspend")
+    device.total_suspend_time = 3500
+    r.go(3600, "resume")
+    r.go(600, "tick")
+    r.go(600, "suspend")
+    local rows = store:query("SELECT mode, page_turns, standby_s, suspend_s FROM intervals ORDER BY id")
+    same(#rows, 4)
+    same(rows[1].mode .. rows[2].mode .. rows[3].mode .. rows[4].mode, "awakesleepawakeawake")
+    same(rows[1].page_turns, 7)
+    same(rows[2].page_turns, 0, "page turns afterwards")
+    same(rows[1].standby_s, 40)
+    same(rows[3].standby_s, 0, "standby afterwards")
+    same(rows[2].suspend_s, 3500)
+end)
+
+test("recorder: processes are noted every 15 minutes of use", function()
+    local r = newRecorder(newStore())
+    local n = 0
+    r.recorder.collector.processes = function() n = n + 1 return {} end
+    r.go(0, "start")
+    for _ = 1, 4 do r.go(300, "tick") end
+    same(n, 2)
+end)
+
+test("recorder: a write that failed isn't tried again at every sample", function()
+    local store = newStore()
+    local r = newRecorder(store)
+    r.go(0, "start")
+    local tries, flush = 0, store.flush
+    store.flush = function() tries = tries + 1 error("busy", 0) end
+    r.go(60, "charging")
+    r.go(60, "unplugged")
+    r.go(60, "close")
+    same(tries, 1, "tries within 5 minutes")
+    r.go(300, "charging")
+    same(tries, 2, "tries after 5 minutes")
+    r.go(10, "exit")
+    same(tries, 3, "tries on the way out")
+    store.flush = flush
+end)
+
+test("recorder: put back, a clock doesn't stop the samples where it stands in for uptime", function()
+    local store = newStore()
+    local r = newRecorder(store)
+    r.go(0, "start")
+    r.up = r.up - 5 * HOUR
+    r.recorder:poll(120, "reader")
+    same(#store.samples, 1)
+    r.up = r.up + 60
+    r.recorder:poll(120, "reader")
+    same(#store.samples, 1, "a minute later")
+end)
+
 ------------------------------------------------------------ the database
+
+local function spoil(path)
+    local f = assert(io.open(path, "w"))
+    f:write(("not a database "):rep(500))
+    f:close()
+end
+
+test("store: a damaged file is set aside, and recording goes on in a new one", function()
+    local path, told = select(2, newStore()), 0
+    spoil(path)
+    local store = Store.new(path, false, function() told = told + 1 end)
+    same(store:hasDamaged(), false)
+    local r = newRecorder(store)
+    r.go(0, "start")
+    r.go(60, "suspend")
+    same(r.recorder.write_error, nil)
+    same(#store:query("SELECT id FROM samples"), 2)
+    same(told, 1, "times told")
+    same(store:hasDamaged(), true)
+    -- the same if it happens on the way
+    spoil(path)
+    r.go(3600, "resume")
+    r.go(60, "suspend")
+    same(r.recorder.write_error, nil)
+    same(#store:query("SELECT id FROM samples"), 2, "rows in the newest file")
+    -- or if a page is what finds out
+    spoil(path)
+    same(#store:query("SELECT id FROM samples"), 0, "rows after reading")
+    store:clear()
+    same(store:hasDamaged(), false, "after deleting everything")
+end)
+
+test("store: a file that is only locked stays where it is", function()
+    local store, at, _, path = history()
+    at(0, "start")
+    store:flush()
+    Env.locked = true
+    same(pcall(store.query, store, "SELECT 1"), false)
+    Env.locked = nil
+    same(store:hasDamaged(), false)
+    same(#Store.new(path, false):query("SELECT id FROM samples"), 1)
+end)
+
+test("store: deleted while KOReader runs, the file is made again", function()
+    local store, at, _, path = history()
+    at(0, "start")
+    store:flush()
+    os.remove(path)
+    at(60, "tick")
+    pcall(store.flush, store) -- finds out
+    store:flush()
+    same(#store:query("SELECT id FROM samples"), 1)
+end)
+
+test("store: the file says which version its tables have", function()
+    local store = newStore()
+    same(store:query("PRAGMA user_version")[1].user_version, 1)
+    store:write(function(conn) -- as 0.5 left it
+        conn:exec("PRAGMA user_version = 0")
+        conn:exec("DROP TABLE cycles")
+        conn:exec("CREATE TABLE cycles (first, last)")
+        conn:exec("INSERT INTO cycles VALUES (1, 2)")
+    end)
+    local again = Store.new(store.path, false)
+    same(#again:query("SELECT secs FROM cycles"), 0)
+    same(again:query("PRAGMA user_version")[1].user_version, 1)
+end)
+
+test("export: three files, with every kind of value in its own column", function()
+    local store, at = history(NOW)
+    at(0, "start", { book = 'Say "hi", twice', charge_now = 0.5, wifi = 2 })
+    at(60, "tick", { batt = 98 })
+    table.insert(store.procs, { start_ts = NOW, end_ts = NOW + 60, mode = "awake", name = "a,b", cpu_s = 1.25 })
+    local dir = os.tmpname()
+    os.remove(dir)
+    os.execute("mkdir '" .. dir .. "'")
+    local ok, err = pcall(function()
+        local counts = Analysis.export(store, dir, "Reader, 2")
+        same(counts.samples .. " " .. counts.intervals .. " " .. counts.processes, "2 1 1")
+        local function read(name)
+            local f = assert(io.open(dir .. "/" .. name .. ".csv"))
+            local text = f:read("*a")
+            f:close()
+            return text
+        end
+        same(read("processes"), 'device,start_ts,end_ts,mode,name,cpu_s\n"Reader, 2",'
+            .. NOW .. "," .. NOW + 60 .. ',awake,"a,b",1.25\n')
+        for _, name in ipairs({ "samples", "intervals" }) do
+            local header, line = read(name):match("^(.-)\n(.-)\n")
+            -- the commas in quotes aside, each value is below its name
+            line = line:gsub('"Reader, 2"', "R"):gsub('"Say ""hi"", twice"', "TITLE")
+            local names, values, row = {}, {}, {}
+            for v in (header .. ","):gmatch("(.-),") do names[#names + 1] = v end
+            for v in (line .. ","):gmatch("(.-),") do values[#values + 1] = v end
+            same(#values, #names, name .. ": columns")
+            for i, n in ipairs(names) do row[n] = values[i] end
+            same(row.device, "R")
+            same(row.book, "TITLE")
+            same(row.wifi, "2")
+            same(row.fl_max, "", "a reading there wasn't")
+            if name == "samples" then same(row.charge_now, "0.5") else same(row.drop_pct, "2") end
+        end
+    end)
+    os.execute("rm -r '" .. dir .. "'")
+    if not ok then error(err, 0) end
+end)
 
 test("store: the view is only written again when it changed", function()
     local store, path = newStore()
@@ -356,7 +546,77 @@ test("intervals: the fuel gauge's finer number is used, unless it disagrees", fu
     near(rows[2].drop_pct, 10)
 end)
 
+test("intervals: gauge and percentage moving a sample apart isn't counted twice", function()
+    for _, gauge_first in ipairs({ true, false }) do
+        local store, at = history()
+        at(0, "start", { batt = 80, charge_now = 800000, charge_full = 1000000 })
+        for i = 1, 10 do
+            local gauge, level = { charge_now = 800000 - i * 10000 }, { batt = 80 - i }
+            at(300, "tick", gauge_first and gauge or level)
+            at(300, "tick", gauge_first and level or gauge)
+        end
+        near(store:query("SELECT SUM(drop_pct) AS d FROM intervals")[1].d, 10, "used")
+    end
+end)
+
+test("intervals: a gauge that never moves, or only in leaps, is left alone", function()
+    for _, leap in ipairs({ 0, 50000 }) do
+        local store, at = history()
+        at(0, "start", { batt = 80, charge_now = 800000, charge_full = 1000000 })
+        for i = 1, 20 do at(300, "tick", { batt = 80 - i, charge_now = 800000 - math.floor(i / 5) * leap }) end
+        near(store:query("SELECT SUM(drop_pct) AS d FROM intervals")[1].d, 20, "used")
+    end
+end)
+
 ------------------------------------------------------------ the numbers
+
+test("how sure: an hour in one stretch is known to 0.82% an hour", function()
+    near(Analysis.judge{ secs = HOUR, drop = 5, runs = 1 }.err, 0.82)
+    near(Analysis.judge{ secs = 2 * HOUR, drop = 5, runs = 4 }.err, 0.82)
+end)
+
+test("sleeps: weeks in a drawer count, asleep or switched off", function()
+    for _, mode in ipairs({ "sleep", "closed" }) do
+        local store, at = history(NOW - 27 * DAY)
+        at(0, "start", { batt = 90 })
+        at(HOUR, mode == "sleep" and "suspend" or "exit", { mode = mode, batt = 88 })
+        at(25 * DAY, mode == "sleep" and "resume" or "start", { mode = "awake", batt = 50 })
+        at(HOUR, "tick", { batt = 48 })
+        near(Analysis.used(Analysis.totals(store, NOW - 30 * DAY)), 42, "used")
+        if mode == "sleep" then same(#Analysis.sleeps(store, NOW - 60 * DAY), 1) end
+    end
+end)
+
+test("cycles: a clock put right on the way doesn't make one of 50 years", function()
+    local function fill(store, at, row)
+        at(0, "start", { charging = 1, batt = 60 })
+        at(600, "unplugged", { charging = 0, batt = 70 })
+        at(1200, "tick")
+        row.ts = NOW - 3 * DAY
+        for i = 1, 3 do
+            at(4 * HOUR, "suspend", { mode = "sleep", batt = 70 - i * 9 })
+            at(19 * HOUR, "resume", { mode = "awake" })
+        end
+        return store
+    end
+    local store, at, row = history(3600)
+    fill(store, at, row)
+    local days = 69 / 24 + 1200 / DAY
+    for _, plugged in ipairs({ false, true }) do
+        if plugged then -- it is over, and kept
+            at(60, "charging", { charging = 1 })
+            at(HOUR, "unplugged", { charging = 0, batt = 100 })
+            at(HOUR, "tick", { batt = 90 })
+        end
+        for _ = 1, 2 do -- worked out, and then read back
+            local list = Analysis.cycles(store)
+            local c = list[#list]
+            near((c.end_ts - c.start_ts) / DAY, days, "days", 0.01)
+            near(c.full_days, days * 100 / 27, "days from a full charge", 0.05)
+        end
+    end
+end)
+
 
 test("group: drain is total drop over total time, without charging", function()
     local store, at = history()
@@ -1425,7 +1685,7 @@ end)
 test("weak spot: cycles worked out by an older version's rules are thrown away", function()
     local store, path = newStore()
     store:write(function(conn)
-        conn:exec("INSERT INTO cycles VALUES (1, 5, 0, 1, 100, 10, 1, 90, 1)")
+        conn:exec("INSERT INTO cycles VALUES (1, 5, 0, 1, 1, 100, 10, 1, 90, 1)")
         conn:exec("DROP VIEW intervals")
         conn:exec("CREATE VIEW intervals AS SELECT 1 AS id")
     end)
@@ -1508,6 +1768,100 @@ test("weak spot: the database can't be read while a page is open", function()
     Env.closeAll()
 end)
 
+test("weak spot: a tap that needs the database while it can't be read says so, and changes nothing", function()
+    local store = manyDays(20)
+    open(store)
+    local text, page = Env.paint()
+    local warned = 0
+    logger.warn = function() warned = warned + 1 end
+    Env.locked = true
+    local tab = 2.5 * Env.w / 6 -- Days
+    page:onTapPage(nil, { pos = { x = tab, y = Env.h - 20 } })
+    same(warned, 1, "lines in the log")
+    has(Env.dialog.text, "database is locked")
+    Env.dialog = nil
+    same(Env.paint(), text, "the page")
+    page:onSwipe(nil, { direction = "east" })
+    Env.w, Env.h = Env.h, Env.w -- turned: laid out from what it had
+    Env.paint()
+    Env.w, Env.h = Env.h, Env.w
+    Env.paint()
+    Env.locked = nil
+    page:onTapPage(nil, { pos = { x = tab, y = Env.h - 20 } })
+    has(Env.paint(), "Day by day")
+    Env.closeAll()
+end)
+
+test("pages: time outside KOReader is named, and has a caption that fits", function()
+    local store, at = history(NOW - 12 * HOUR)
+    at(0, "start")
+    at(4 * HOUR, "exit", { mode = "closed", batt = 90 })
+    at(4 * HOUR, "start", { mode = "awake", batt = 88 })
+    at(4 * HOUR, "tick", { batt = 80 })
+    Env.w = 750
+    open(store)
+    has(Env.paint(), "Outside")
+    Dashboard:goTo("level")
+    local text, page = Env.paint()
+    has(text, "Outside KOReader") -- the legend
+    has(text, "\nOutside\n") -- the figures
+    local x = 500
+    for try = 200, 700, 20 do
+        page:onTapPage(nil, { pos = { x = try, y = 500 } })
+        if Env.paint():find("outside", 1, true) then x = nil break end
+    end
+    same(x, nil, "found by a tap")
+    has(Env.paint(), "outside KOReader")
+    Env.closeAll()
+end)
+
+test("pages: a day that isn't over doesn't lower what is used a day", function()
+    Env.now = Text.dayStart(NOW) + HOUR
+    local store, at = history(Env.now - 20 * DAY)
+    at(0, "start", { batt = 10000 })
+    for i = 1, 20 * 24 do at(HOUR, "tick", { batt = 10000 - i }) end -- 24% a day
+    open(store)
+    Dashboard:goTo("days")
+    local text = Env.paint()
+    has(text, "Used a day\n24\n%\nfull days only")
+    -- and by week, also the one that recording began in
+    assert(not text:match("Used a day, by week.*\n2[0-3]%%"), text)
+    -- the first day alone says nothing yet
+    store, at = history(Env.now - 1800)
+    at(0, "start")
+    at(1800, "tick", { batt = 95 })
+    open(store)
+    Dashboard:goTo("days")
+    has(Env.paint(), "no full day yet")
+    Env.closeAll()
+end)
+
+test("pages: Reading left is the level divided by what reading uses", function()
+    local store, at = history(NOW - 40 * HOUR)
+    at(0, "start", { batt = 100 })
+    for i = 1, 40 do at(HOUR, "tick", { batt = 100 - 2 * i }) end
+    open(store, {}, 20)
+    has(Env.paint(), "Reading left\n≈\n10\nhours")
+    Env.closeAll()
+end)
+
+test("pages: Compare says which way it went", function()
+    for _, case in ipairs({ { 2, 6, "Uses more than before" }, { 6, 2, "Uses less than before" }, { 3, 3, "No clear change" } }) do
+        local store, at = history(NOW - 14 * DAY)
+        local level = 100000
+        at(0, "start", { batt = level })
+        for i = 1, 14 * 24 do
+            level = level - (i <= 7 * 24 and case[1] or case[2])
+            at(HOUR, "tick", { batt = level })
+        end
+        open(store)
+        Advanced:show(Dashboard)
+        Advanced:compare()
+        has(Env.paint(), "Reading\n" .. case[3])
+        Env.closeAll()
+    end
+end)
+
 test("weak spot: the first minutes, when there is next to nothing to divide by", function()
     for _, secs in ipairs({ 0, 1, 59, 61, 3599 }) do
         local store, at = history(NOW - secs)
@@ -1525,6 +1879,123 @@ test("weak spot: the first minutes, when there is next to nothing to divide by",
         end
         Env.closeAll()
     end
+end)
+
+------------------------------------------------------------ main.lua: events and menu
+
+-- The plugin as KOReader starts it, on a folder of its own.
+local function plugin(fn)
+    Env.dir = os.tmpname()
+    os.remove(Env.dir)
+    os.execute("mkdir '" .. Env.dir .. "'")
+    Env.saved.batterylog = nil
+    local ok, err = pcall(function()
+        local Plugin = dofile(HERE .. "../main.lua")
+        local menu = {}
+        local p = Plugin:new{ ui = { menu = { registerToMainMenu = function() end } } }
+        p:addToMainMenu(menu)
+        local items = {}
+        for _, item in ipairs(menu.batterylog.sub_item_table) do items[item.text or "Keep recording"] = item end
+        fn(p, items, Env.dir .. "/batterylog.sqlite3", Plugin)
+    end)
+    Env.closeAll()
+    os.execute("rm -r '" .. Env.dir .. "'")
+    if not ok then error(err, 0) end
+end
+
+test("main: every event makes the sample it should, and leaves the event to others", function()
+    plugin(function(p, _items, path)
+        for _, event in ipairs({ "onFrontlightStateChanged", "onNetworkConnected", "onNetworkDisconnected", "onReaderReady",
+                                 "onCloseDocument", "onCharging", "onNotCharging", "onSuspend", "onResume", "onExit" }) do
+            Env.now = Env.now + 60
+            same(p[event](p), nil, event)
+            if event == "onResume" then
+                Env.now = Env.now + 3
+                Env.later() -- the look 3 seconds after waking
+                Env.later = nil
+            end
+            assert(not Env.later, "a timer after " .. event)
+        end
+        local got = {}
+        for i, r in ipairs(Store.new(path, false):query("SELECT * FROM samples ORDER BY id")) do
+            got[i] = r.reason .. " " .. r.mode
+            if r.mode == "awake" then
+                same(r.batt, 70)
+                same(r.fl_pct, 50)
+                same(r.wifi, 2)
+            end
+        end
+        same(table.concat(got, ", "), "start awake, frontlight awake, wifi awake, wifi awake, screen awake, close awake, "
+            .. "charging awake, unplugged awake, suspend sleep, resume awake, screen awake, exit closed")
+    end)
+end)
+
+test("main: a second object, for the next book, goes on with the same recording", function()
+    plugin(function(p, _items, path, Plugin)
+        Env.now = Env.now + 60
+        local q = Plugin:new{ ui = {} }
+        q:onPageUpdate(1)
+        q:onPageUpdate(2)
+        q:onPageUpdate(2)
+        Env.now = Env.now + 200
+        q:onInputEvent() -- a touch: time for a sample
+        p:onExit()
+        local rows = Store.new(path, false):query("SELECT reason, page_turns FROM samples ORDER BY id")
+        same(#rows, 4)
+        same(rows[3].reason, "tick")
+        same(rows[3].page_turns, 1)
+    end)
+end)
+
+test("main: recording can be switched off and on, and a fault in it stays inside", function()
+    plugin(function(p, items, path)
+        items["Keep recording"].callback()
+        Env.now = Env.now + 60
+        Env.dialog.ok_callback()
+        p:onCharging()
+        local store = Store.new(path, false)
+        same(#store:query("SELECT id FROM samples"), 2)
+        same(store:query("SELECT reason FROM samples ORDER BY id DESC")[1].reason, "off")
+        Env.now = Env.now + 60
+        items["Keep recording"].callback()
+        same(#store:query("SELECT id FROM samples"), 3)
+        logger.warn = function() end
+        local read = Collector.read
+        Collector.read = function() error("broken") end
+        for _ = 1, 3 do p:onSuspend() end
+        Collector.read = read
+        same(p:status().stopped, true, "stopped after three")
+        p:onResume()
+    end)
+end)
+
+test("main: with a damaged file it starts, says so once, and everything can be deleted", function()
+    plugin(function(p, items, path)
+        p:onSuspend()
+        spoil(path)
+        p:onResume()
+        p:onCharging()
+        p:onShowBatteryLog()
+        has(Env.dialog.text, "was damaged")
+        Env.dialog = nil
+        Env.closeAll()
+        p:onShowBatteryLog()
+        same(Env.dialog, nil, "told again")
+        Env.closeAll()
+        items["Delete all recorded data"].callback()
+        Env.dialog.ok_callback()
+        has(Env.dialog.text, "All records deleted")
+        same(#Store.new(path, false):query("SELECT id FROM samples"), 0)
+        same(io.open(path .. ".damaged"), nil)
+        -- while it is locked, there is a message instead
+        logger.warn = function() end
+        Env.locked = true
+        items["Delete all recorded data"].callback()
+        Env.dialog.ok_callback()
+        Env.locked = nil
+        has(Env.dialog.text, "database is locked")
+        Env.dialog = nil
+    end)
 end)
 
 ------------------------------------------------------------ years of records
@@ -1598,12 +2069,16 @@ for _, t in ipairs(tests) do
     if not arg[1] or t.name:find(arg[1], 1, true) then
         ran = ran + 1
         local ok, err = xpcall(t.fn, function(e) return type(e) == "string" and e or debug.traceback(tostring(e)) end)
+        logger.warn = warn
+        Env.ticks, Env.later = nil, nil
         Env.locked, Env.now, Env.w, Env.h = nil, NOW, 1072, 1448
         Env.stack, Env.dialog, Dashboard.main = {}, nil, nil
         if not ok then failed = failed + 1 end
         print((ok and "ok    " or "FAIL  ") .. t.name .. (ok and "" or "\n      " .. tostring(err):gsub("\n", "\n      ")))
     end
 end
-for _, path in ipairs(files) do os.remove(path) end
+for _, path in ipairs(files) do
+    for _, tail in ipairs({ "", "-journal", ".damaged" }) do os.remove(path .. tail) end
+end
 print(string.format("%d of %d passed in %.1f s", ran - failed, ran, os.clock() - began))
 os.exit(failed == 0 and ran > 0 and 0 or 1)

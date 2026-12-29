@@ -8,16 +8,29 @@ local Device = require("device")
 local Draw = require("bl_draw")
 local Geom = require("ui/geometry")
 local GestureRange = require("ui/gesturerange")
+local InfoMessage = require("ui/widget/infomessage")
 local InputContainer = require("ui/widget/container/inputcontainer")
 local Text = require("bl_text")
 local TextBoxWidget = require("ui/widget/textboxwidget")
 local UIManager = require("ui/uimanager")
 local logger = require("logger")
 local time = require("ui/time")
-local _ = require("gettext")
+local _ = require("bl_gettext")
 local T = require("ffi/util").template
 local Screen = Device.screen
 local px, mm = Draw.px, Draw.mm
+
+--- Calls fn, and shows what went wrong if it fails, such as a database that
+-- can't be read. KOReader catches nothing that fails after a tap: it would stop.
+local function guard(fn, ...)
+    local ok, result = pcall(fn, ...)
+    if ok then return result end
+    logger.warn("batterylog:", result)
+    UIManager:nextTick(function()
+        UIManager:show(InfoMessage:new{ text = T(_("Battery log could not do that:\n%1"), Text.error(result)) })
+    end)
+    return true
+end
 
 ------------------------------------------------------------ blocks
 
@@ -409,7 +422,7 @@ function Block.legend(items, last)
             local item_w = (item.style and px(26) or 0) + Draw.measure(item.label, { face = "small" }).w
             if x > 0 and x + item_w > w - 2 * px(PAD) then x, y = 0, y + line_h end
             if fn then fn(item, x, y) end
-            x = x + item_w + px(18)
+            x = x + item_w + px(12)
         end
         return y + line_h
     end
@@ -716,13 +729,14 @@ function Page:changed() self.stale = true end
 
 function Page:layout()
     self.stale = nil
-    if self.def then freeBlocks(self.def) end
     self.dimen.w, self.dimen.h = Screen:getWidth(), Screen:getHeight()
     local w, h = self.dimen.w, self.dimen.h
     local top = math.max(px(HEADER), mm(8))
     local tabs_h, bottom, pager_h
     for compact = 0, 2 do
         local def = self.build(self, compact)
+        -- only now: if building fails, what was there stays
+        if compact == 0 and self.def then freeBlocks(self.def) end
         self.def = def
         tabs_h = def.tabs and math.max(px(TABS), mm(9)) or 0
         bottom = h - tabs_h
@@ -803,7 +817,7 @@ end
 
 function Page:paintTo(bb, x, y)
     -- turned since: also for pages under others, which get no event
-    if self.stale or self.dimen.w ~= Screen:getWidth() or self.dimen.h ~= Screen:getHeight() then self:layout() end
+    if self.stale or self.dimen.w ~= Screen:getWidth() or self.dimen.h ~= Screen:getHeight() then guard(self.layout, self) end
     self.colored = false
     bb:paintRect(x, y, self.dimen.w, self.dimen.h, Draw.paper)
     for __, p in ipairs(self.pages[self.page_no]) do
@@ -845,8 +859,14 @@ end
 
 --- Shows something else in the same window.
 function Page:replace(build)
-    self.build, self.shown_at = build, nil
-    self:rebuild()
+    local before = self.build
+    self.build = build
+    local ok, err = pcall(self.rebuild, self)
+    if not ok then
+        self.build = before
+        error(err, 0)
+    end
+    self.shown_at = nil
 end
 
 function Page:turn(by)
@@ -867,8 +887,6 @@ function Page:onGoBack()
     if self.def.undo then self.def.undo(self) else self:onClose() end
     return true
 end
-Page.onBack = Page.onGoBack -- the "Back" action of a gesture
-
 -- Returns false where there is nothing to tap.
 function Page:onTapPage(_arg, ges)
     -- the rest of a burst of taps was meant for the page before this one
@@ -913,6 +931,12 @@ function Page:onSwipe(_arg, ges)
     if ges.direction == "south" then self:onGoBack() end
     return true
 end
+
+for __, name in ipairs({ "onTapPage", "onSwipe", "onNextPage", "onPrevPage", "onGoBack" }) do
+    local handler = Page[name]
+    Page[name] = function(...) return guard(handler, ...) end
+end
+Page.onBack = Page.onGoBack -- the "Back" action of a gesture
 
 -- Whether a touch zone of the book or file browser belongs to a gesture the
 -- user set up, and not to KOReader's own menus and page turns: those of the
@@ -960,7 +984,7 @@ function Page:onSetRotationMode(mode)
     local ui = below()
     if not ui then Screen:setRotationMode(mode)
     else (ui.view or ui):onSetRotationMode(mode) end
-    self:layout()
+    guard(self.layout, self)
     UIManager:setDirty(self, "full")
     return true
 end
@@ -1005,4 +1029,4 @@ function Page:onClose()
     return true
 end
 
-return { Page = Page, Block = Block, bookMoved = bookMoved, belowClosed = belowClosed }
+return { Page = Page, Block = Block, guard = guard, bookMoved = bookMoved, belowClosed = belowClosed }

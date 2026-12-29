@@ -9,7 +9,7 @@ local Screen = require("device").screen
 local Pages = require("bl_page")
 local Text = require("bl_text")
 local UIManager = require("ui/uimanager")
-local _ = require("gettext")
+local _ = require("bl_gettext")
 local T = require("ffi/util").template
 local Block, Page = Pages.Block, Pages.Page
 
@@ -62,7 +62,7 @@ function Dashboard.list(title, rows)
             font_face = font.orig_font, font_size = font.orig_size, font_bold = false,
             callback = function()
                 UIManager:close(dialog)
-                row.tap()
+                Pages.guard(row.tap)
             end,
         }
         if row.selected then current = button end
@@ -157,6 +157,7 @@ local function spentCells(totals)
         if g then
             local figure, unit = Text.split(Text.duration(g.secs))
             cells[#cells + 1] = { caption = Text.state(mode), figure = figure, unit = unit,
+                                  short = mode == "closed" and { caption = _("Outside") } or nil,
                                   detail = Text.used(g) }
         end
     end
@@ -209,7 +210,7 @@ local function describe(timeline, ts, now)
         if ts >= s.start_ts and ts <= s.end_ts then
             local span = now and T(_("since %1"), Text.time(s.start_ts))
                 or Text.time(s.start_ts) .. " – " .. Text.time(s.end_ts)
-            return T(_("%1: %2"), when, Text.percent(level)) .. ", " .. Text.state(s.state):lower() .. " " .. span
+            return T(_("%1: %2"), when, Text.percent(level)) .. ", " .. Text.inline(s.state) .. " " .. span
                 .. ", " .. Text.used(s), s.solid and s.state ~= "charging" and Text.perHour(s.rate) or nil
         end
     end
@@ -309,7 +310,7 @@ function Dashboard:levelPage()
             title = not cycle and _("Since the last charge")
                 or back == 0 and T(_("Since %1"), Text.date(cycle.start_ts))
                 or Text.date(cycle.start_ts) .. " – " .. Text.date(cycle.end_ts)
-            if cycle then hint = chargeNews(cycle, charge) end
+            if cycle and last then hint = chargeNews(cycle, charge) end
         elseif not selected and first and first > from + (to - from) / 50 then
             hint = T(_("Recording began %1."), Text.date(first))
         end
@@ -397,7 +398,7 @@ function Dashboard:dayPage(day)
                 names[i] = procs[mode][i].name .. " " .. Text.number(procs[mode][i].cpu_s) .. " s"
             end
             if #names > 0 then
-                add(blocks, Block.text(T(_("Most processor time, %1: %2"), Text.state(mode):lower(),
+                add(blocks, Block.text(T(_("Most processor time, %1: %2"), Text.inline(mode),
                     table.concat(names, ", ")), { face = "small", rule = true }))
             end
         end
@@ -423,15 +424,21 @@ function Dashboard:daysPage()
         loaded, loaded_from = weeks, from
     end
     load(WEEKS)
+    -- today and the day recording began are not whole days, and would pull "a day" down
+    local today, first_day = Text.dayStart(os.time()), first and Text.dayStart(first)
     local function week(back)
-        local w = { drop = 0, awake = 0, n = 0, most = 0, modes = {} }
+        -- n: days with something recorded; whole, drop and awake: whole days only
+        local w = { drop = 0, awake = 0, n = 0, whole = 0, most = 0, modes = {} }
         for i = 1, 7 do
             local ts = Text.dayStart(os.time(), i - 7 - 7 * back)
             local d = days[os.date("%Y-%m-%d", ts)]
             w[i] = { ts = ts, day = d }
             if d then
-                w.n, w.drop, w.most = w.n + 1, w.drop + d.drop, math.max(w.most, d.drop)
-                w.awake = w.awake + (d.awake and d.awake.secs or 0)
+                w.n, w.most = w.n + 1, math.max(w.most, d.drop)
+                if ts ~= today and ts ~= first_day then
+                    w.whole, w.drop = w.whole + 1, w.drop + d.drop
+                    w.awake = w.awake + (d.awake and d.awake.secs or 0)
+                end
                 for __, mode in ipairs(Analysis.MODES) do w.modes[mode] = w.modes[mode] or d[mode] and true end
             end
         end
@@ -473,7 +480,12 @@ function Dashboard:daysPage()
         if now.n == 0 then
             add(blocks, Block.text(first and first < self.since(2) and _("Nothing was recorded in this week.") or _("Nothing yet. Come back tomorrow.")))
         else
-            local figure, unit = Text.split(Text.duration(now.awake / now.n))
+            local used, figure, unit = "–", "–", nil
+            local basis = _("no full day yet")
+            if now.whole > 0 then
+                used, basis = Text.number(now.drop / now.whole), _("full days only")
+                figure, unit = Text.split(Text.duration(now.awake / now.whole))
+            end
             local heaviest = now[1]
             for __, d in ipairs(now) do
                 if d.day and d.day.drop >= (heaviest.day and heaviest.day.drop or -1) then heaviest = d end
@@ -481,7 +493,7 @@ function Dashboard:daysPage()
             chart = { Block.columns(items, 200), Block.legend(legend) }
             if not wide then add(blocks, chart[1], chart[2]) end
             add(blocks, Block.cells({
-                { caption = _("Used a day"), figure = Text.number(now.drop / now.n), unit = "%" },
+                { caption = _("Used a day"), figure = used, unit = now.whole > 0 and "%" or nil, detail = basis },
                 { caption = _("In use a day"), short = { caption = _("In use") }, figure = figure, unit = unit },
                 { caption = _("Most used"), figure = Text.percent(heaviest.day.drop):gsub("%%", ""), unit = "%",
                   detail = Text.day(heaviest.ts) },
@@ -490,15 +502,15 @@ function Dashboard:daysPage()
         local weeks, most = {}, 0
         for i = 1, WEEKS do
             weeks[i] = week(WEEKS - i)
-            most = math.max(most, weeks[i].n > 0 and weeks[i].drop / weeks[i].n or 0)
+            most = math.max(most, weeks[i].whole > 0 and weeks[i].drop / weeks[i].whole or 0)
         end
         if first and first < weeks[WEEKS].from then
             items = {}
             for i, w in ipairs(weeks) do
                 local to = WEEKS - i
-                items[i] = { label = Text.shortDate(w.from), empty = w.n == 0, current = to == back,
-                             value = w.n > 0 and Text.percent(w.drop / w.n) or nil,
-                             parts = most > 0 and w.n > 0 and { { w.drop / w.n / most, to == back and "awake" or "other" } } or nil,
+                items[i] = { label = Text.shortDate(w.from), empty = w.whole == 0, current = to == back,
+                             value = w.whole > 0 and Text.percent(w.drop / w.whole) or nil,
+                             parts = most > 0 and w.whole > 0 and { { w.drop / w.whole / most, to == back and "awake" or "other" } } or nil,
                              tap = w.n > 0 and to ~= back and go(to) or nil }
             end
             add(blocks, Block.band(_("Used a day, by week")), Block.columns(items, 130))
@@ -850,9 +862,9 @@ function Dashboard:overviewPage()
         local chart = {
             Block.band(_("Last 24 hours"), T(_("used %1"), a.day_used and Text.percent(a.day_used) or "–"), { tap = level }),
             Block.level{ timeline = a.day, from = a.now - DAY, to = a.now, min = compact == 2 and 80 or 150, now = true, strip = true, tap = level },
-            -- always all three, so the page keeps its shape
+            -- always all of them, so the page keeps its shape
             Block.legend({ { style = "awake", label = Text.state("awake") }, { style = "sleep", label = Text.state("sleep") },
-                { style = "charging", label = Text.state("charging") } }, true),
+                { style = "charging", label = Text.state("charging") }, { style = "closed", label = _("Outside") } }, true),
         }
         local side = isWide() and chart or nil
         if not side then add(blocks, unpack(chart)) end

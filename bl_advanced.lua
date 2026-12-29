@@ -9,7 +9,7 @@ local Pages = require("bl_page")
 local Text = require("bl_text")
 local UIManager = require("ui/uimanager")
 local lfs = require("libs/libkoreader-lfs")
-local _ = require("gettext")
+local _ = require("bl_gettext")
 local T = require("ffi/util").template
 local Block, open, choose = Pages.Block, Dashboard.open, Dashboard.choose
 

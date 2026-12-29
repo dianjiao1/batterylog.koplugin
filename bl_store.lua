@@ -17,7 +17,12 @@ local TEXT_COLUMNS = { reason = true, mode = true, context = true, top = true,
                        doc_type = true, book = true, governor = true }
 local PROC_COLUMNS = { "start_ts", "end_ts", "mode", "name", "cpu_s" }
 -- charge cycles that are over, so that Analysis.cycles needn't go through everything
-local CYCLE_COLUMNS = { "first", "last", "start_ts", "end_ts", "level_from", "level_to", "awake", "drop_sum", "plugged" }
+local CYCLE_COLUMNS = { "first", "last", "start_ts", "end_ts", "secs", "level_from", "level_to", "awake", "drop_sum", "plugged" }
+
+-- The version of the tables, kept in the file (PRAGMA user_version). Files from
+-- before 0.6 say 0. To change a table: raise this, and bring older files up to
+-- date in Store:prepare. The view needs no version: it is compared as text.
+local VERSION = 1
 
 -- A sample is the state from its time until the next one. This view pairs them
 -- up: the state columns come from the first, the counters and the battery drop
@@ -48,11 +53,16 @@ SELECT
          ELSE 1 END AS charging,
     a.batt AS batt_start,
     b.batt AS batt_end,
-    -- the fuel gauge's finer number, unless it disagrees with the percentage
-    -- or stood still while the percentage moved
+    -- The fuel gauge's finer number, unless it disagrees with the percentage.
+    -- The two move a sample or so apart, so a gauge that stood still while the
+    -- percentage moved is still right, and counting both would count twice. Only
+    -- if it doesn't move in small steps around then either is it no use.
     CASE WHEN a.charge_now > 0 AND b.charge_now > 0 AND a.charge_full > 0
-              AND (a.charge_now <> b.charge_now OR a.batt = b.batt)
               AND abs((a.charge_now - b.charge_now) * 100.0 / a.charge_full - (a.batt - b.batt)) <= 1.5
+              AND (a.charge_now <> b.charge_now OR a.batt = b.batt
+                   OR EXISTS (SELECT 1 FROM samples c WHERE c.id BETWEEN a.id - 20 AND a.id + 20
+                              AND c.charge_now <> a.charge_now
+                              AND abs(c.charge_now - a.charge_now) * 100.0 / a.charge_full <= 1.5))
          THEN (a.charge_now - b.charge_now) * 100.0 / a.charge_full
          ELSE a.batt - b.batt END AS drop_pct,
     a.context, a.top, a.doc_type, a.book,
@@ -62,18 +72,41 @@ SELECT
     b.page_turns, b.inputs, b.standby_s, b.suspend_s, b.cpu_s, b.rx_bytes, b.tx_bytes
 FROM samples a JOIN samples b ON b.id = a.id + 1]]
 
-function Store.new(path, use_wal)
-    return setmetatable({ path = path, use_wal = use_wal, samples = {}, procs = {} }, Store)
+--- on_damaged(), if given, is called when a damaged file was set aside.
+function Store.new(path, use_wal, on_damaged)
+    return setmetatable({ path = path, use_wal = use_wal, on_damaged = on_damaged, samples = {}, procs = {} }, Store)
 end
 
-function Store:open()
+-- A damaged file can't be written again, so recording would stop for good. If
+-- err says that it is one, this renames it, for a new one to take its place.
+function Store:setAside(err)
+    err = tostring(err)
+    if not (err:find("not a database", 1, true) or err:find("disk image is malformed", 1, true)) then return false end
+    if not os.rename(self.path, self:damagedPath()) then return false end
+    for _, tail in ipairs({ "-wal", "-shm", "-journal" }) do
+        os.remove(self:damagedPath() .. tail) -- of one set aside before
+        os.rename(self.path .. tail, self:damagedPath() .. tail)
+    end
+    self.ready = nil
+    if self.on_damaged then self.on_damaged() end
+    return true
+end
+
+function Store:damagedPath() return self.path .. ".damaged" end
+
+function Store:hasDamaged()
+    local f = io.open(self:damagedPath(), "r")
+    if f then f:close() end
+    return f ~= nil
+end
+
+function Store:open(again)
     local conn = SQ3.open(self.path)
     local ok, err = pcall(self.prepare, self, conn)
-    if not ok then
-        conn:close()
-        error(err, 0)
-    end
-    return conn
+    if ok then return conn end
+    conn:close()
+    if not again and self:setAside(err) then return self:open(true) end
+    error(err, 0)
 end
 
 function Store:prepare(conn)
@@ -89,6 +122,10 @@ function Store:prepare(conn)
             .. table.concat(columns, ", ") .. ")")
         conn:exec("CREATE TABLE IF NOT EXISTS procs (start_ts NUMERIC, end_ts NUMERIC, "
             .. "mode TEXT, name TEXT, cpu_s NUMERIC)")
+        if (tonumber(conn:rowexec("PRAGMA user_version")) or 0) < VERSION then
+            conn:exec("DROP TABLE IF EXISTS cycles") -- 1: cycles have their length; they are worked out again
+            conn:exec("PRAGMA user_version = " .. VERSION)
+        end
         conn:exec("CREATE TABLE IF NOT EXISTS cycles (" .. table.concat(CYCLE_COLUMNS, " NUMERIC, ") .. " NUMERIC)")
         conn:exec("CREATE INDEX IF NOT EXISTS samples_ts ON samples (ts)")
         conn:exec("CREATE INDEX IF NOT EXISTS procs_end ON procs (end_ts)")
@@ -119,8 +156,8 @@ local function insert(conn, table_name, columns, rows)
     stmt:close()
 end
 
--- fn(conn) in one transaction
-function Store:write(fn)
+-- fn(conn) in one transaction. It runs again on a new file if this one is damaged.
+function Store:write(fn, again)
     local conn = self:open()
     local ok, err = pcall(function()
         conn:exec("BEGIN")
@@ -129,7 +166,10 @@ function Store:write(fn)
     end)
     if not ok then pcall(conn.exec, conn, "ROLLBACK") end
     conn:close()
-    if not ok then error(err) end
+    if ok then return end
+    self.ready = nil -- the file may have been deleted or replaced: look again next time
+    if not again and self:setAside(err) then return self:write(fn, true) end
+    error(err, 0)
 end
 
 function Store:flush()
@@ -147,7 +187,7 @@ end
 
 --- Calls fn(values, header) for every row of a query, one at a time. values is
 -- a list with holes for NULL; numbers are Lua numbers.
-function Store:each(sql, fn)
+function Store:each(sql, fn, again)
     pcall(self.flush, self) -- if it can't be written now, still show what's there
     local conn = self:open()
     local ok, err = pcall(function()
@@ -164,7 +204,14 @@ function Store:each(sql, fn)
         stmt:close()
     end)
     conn:close()
-    if not ok then error(err, 0) end
+    if not ok then
+        self.ready = nil
+        -- nothing was read from it yet, so it can start over on a new one
+        if not again and tostring(err):find("not a database", 1, true) and self:setAside(err) then
+            return self:each(sql, fn, true)
+        end
+        error(err, 0)
+    end
 end
 
 --- Rows of a query as a list of { column = value }.
@@ -183,6 +230,7 @@ function Store:clear()
     self:write(function(conn)
         for _, name in ipairs({ "samples", "procs", "cycles" }) do conn:exec("DELETE FROM " .. name) end
     end)
+    for _, tail in ipairs({ "", "-wal", "-shm", "-journal" }) do os.remove(self:damagedPath() .. tail) end
 end
 
 return Store

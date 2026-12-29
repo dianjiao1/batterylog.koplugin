@@ -134,9 +134,11 @@ function Recorder:poll(interval, context)
     if self.asleep then return end
     if context ~= self.last_context then
         self:sample("screen")
-    elseif not self.last_up or self.clock.up() - self.last_up >= interval then
-        self:sample("tick")
+        return
     end
+    local passed = self.last_up and self.clock.up() - self.last_up
+    -- on old kernels "up" is the clock, which can be put back
+    if not passed or passed >= interval or passed < 0 then self:sample("tick") end
 end
 
 return Recorder

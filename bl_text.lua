@@ -2,7 +2,7 @@
 
 local Analysis = require("bl_analysis")
 local datetime = require("datetime")
-local _ = require("gettext")
+local _ = require("bl_gettext")
 local T = require("ffi/util").template
 
 local Text = {}
@@ -119,6 +119,8 @@ end
 local STATES = { awake = _("In use"), sleep = _("Asleep"), charging = _("Charging"), closed = _("Outside KOReader"),
                  off = _("Recording was off"), unknown = _("Not known") }
 function Text.state(state) return STATES[state] or state end
+--- The same within a sentence: "asleep", "outside KOReader"
+function Text.inline(state) return (Text.state(state):gsub("^%u", string.lower)) end
 
 --- What a stretch used, and how fast if that can be said.
 function Text.used(s)
