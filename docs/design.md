@@ -79,6 +79,9 @@ nothing is lost without color. The plugin brings its own fonts and icons.
 **Overview never changes shape.** Every part keeps its place and size, and shows a dash until it has a value. In an
 earlier version parts came and went, which was confusing. Now only the line under the battery changes.
 
+***Used per hour* covers the period you choose, *Reading left* doesn't.** The estimate always uses the last 14 days,
+or 60 if those say too little, so looking at another period never changes it. *Causes* keeps a period of its own.
+
 **A warning goes away once you have opened it.** Overview keeps the end time of the last unusual sleep you opened, and
 warns only about newer ones. *Asleep* still marks them all.
 
@@ -88,9 +91,13 @@ warns only about newer ones. *Asleep* still marks them all.
 |---|---|
 | A chevron `›` | Opens a page |
 | Joined boxes, one of them black | Changes what this page shows |
-| A box with an arrow down | Opens a list of choices |
+| A box or band with an arrow down | Opens a list of choices |
 | A single box | Does what it says, at once |
 | A line with a ring on the *Level* chart | Moves the line to where you tapped |
+
+The lists are KOReader's own dialog in the look of the pages, so scrolling and page-turn keys come with it. The black
+row and the square corners have no option and reach inside the dialog. If a KOReader update breaks that, the list
+still opens, with a tick for the current choice.
 
 The line starts at the latest reading, so you see it before you tap. You can't drag it: e-ink is too slow to follow
 a finger, and a tap does the same.

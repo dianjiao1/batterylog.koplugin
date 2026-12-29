@@ -50,7 +50,8 @@ that file too if you don't want them.
 
 **Overview** shows how many hours of reading you have left, and how many days at your usual pace, sleep
 included. Below that is what an hour of reading costs, and an hour of sleep. Those two figures appear after ten
-minutes, marked as rough until there is enough data to trust them.
+minutes, marked as rough until there is enough data to trust them. They cover the last 30 days; tap **Used per
+hour** to choose 24 hours, 7 days or a year instead.
 
 ### "It lost a lot overnight. Why?"
 

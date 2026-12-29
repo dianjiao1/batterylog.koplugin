@@ -70,12 +70,15 @@ function Block.text(text, opts)
     return Block.statement({ { text, opts.face or "normal" } }, not opts.rule)
 end
 
---- A shaded band that names what follows, with a figure at the right; short is
--- for where that doesn't fit.
-function Block.band(text, right, tap, short)
+--- A shaded band that names what follows, with a figure at the right. opts: tap,
+-- short (for where the figure doesn't fit), list (a tap opens a list of choices,
+-- so it has an arrow down, and is tall enough for a finger)
+function Block.band(text, right, opts)
+    opts = opts or {}
+    local tap, short, list = opts.tap, opts.short, opts.list
     return {
         keep = true, tap = tap,
-        height = function() return px(30) end,
+        height = function() return list and math.max(px(38), mm(7.5)) or px(30) end,
         paint = function(bb, x, y, w, h)
             bb:paintRect(x, y, w, h, Draw.band)
             Draw.across(bb, x, y, w)
@@ -83,7 +86,7 @@ function Block.band(text, right, tap, short)
             local base = y + math.floor(h / 2) + px(4)
             local left, edge = x + px(PAD), x + w - px(PAD)
             if tap then
-                Draw.icon(bb, edge - px(5), y + math.floor(h / 2), "caret-right", 15)
+                Draw.icon(bb, edge - px(5), y + math.floor(h / 2), list and "caret-down" or "caret-right", 15)
                 edge = edge - px(20)
             end
             local room = edge - left - px(12) - Draw.caption(nil, 0, 0, text)

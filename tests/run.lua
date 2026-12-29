@@ -789,6 +789,60 @@ test("pages: Causes follows a choice made on the page that one of its bars opene
     Env.closeAll()
 end)
 
+test("pages: the first page's figures cover the period chosen, and Reading left doesn't change", function()
+    local prefs = {}
+    open(manyDays(60), prefs)
+    local function figure(caption) -- what follows it on the page
+        local text = Env.paint()
+        return text:match("\n" .. caption .. "\n([^\n]+\n[^\n]+\n[^\n]+)")
+    end
+    local text, page = Env.paint()
+    has(text, "Last 30 days")
+    local left, reading, asleep = figure("Reading left"), figure("Reading"), figure("Asleep")
+    page.def.blocks[3].tap(page)
+    local list = Env.dialog
+    same(#list.buttons, #Dashboard.PERIODS)
+    for i, p in ipairs(Dashboard.PERIODS) do
+        local b = list.buttons[i][1]
+        same(b.text, p.label)
+        same(b.id, p.days == 30 and "current" or nil)
+    end
+    list.buttons[2][1].callback() -- 7 days
+    same(Env.dialog, nil, "the list is still open")
+    same(prefs.rate_days, 7)
+    has(Env.paint(), "Last 7 days")
+    same(figure("Reading left"), left)
+    assert(figure("Reading") ~= reading and figure("Asleep") ~= asleep, "the figures are still those of 30 days")
+    Dashboard:goTo("days")
+    Dashboard:goTo("overview")
+    has(Env.paint(), "Last 7 days")
+    Env.closeAll()
+end)
+
+test("pages: a list still opens if KOReader's dialog has changed inside", function()
+    local ButtonDialog = require("ui/widget/buttondialog")
+    local new = ButtonDialog.new
+    local function texts()
+        local chosen
+        Dashboard.choose("Period", { { value = 1, label = "One" }, { value = 2, label = "Two" } }, 2, function(v) chosen = v end)
+        local rows = Env.dialog.buttons
+        local said = rows[1][1].text .. ", " .. rows[2][1].text
+        rows[1][1].callback()
+        same(chosen, 1)
+        same(Env.dialog, nil, "the list is still open")
+        return said
+    end
+    same(texts(), "One, Two")
+    ButtonDialog.new = function(...)
+        local dialog = new(...)
+        dialog.movable, dialog.getButtonById = nil, nil
+        return dialog
+    end
+    local ok, said = pcall(texts)
+    ButtonDialog.new = new
+    same(ok and said or tostring(said), "One, ✓ Two")
+end)
+
 test("pages: Reading on the first page opens Causes about reading", function()
     local prefs = { all_use = true }
     open(manyDays(30), prefs)

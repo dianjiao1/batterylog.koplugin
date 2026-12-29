@@ -2,7 +2,6 @@
 -- charge cycles, processes and the export. Numbers are given with their error.
 
 local Analysis = require("bl_analysis")
-local ButtonDialog = require("ui/widget/buttondialog")
 local ConfirmBox = require("ui/widget/confirmbox")
 local Dashboard = require("bl_dashboard")
 local InfoMessage = require("ui/widget/infomessage")
@@ -94,9 +93,7 @@ function Advanced:explore(setup)
                            { list = true, text = held > 0 and T(_("Hold: %1 set"), held) or _("Hold: nothing"), short = _("Hold"),
                                tap = function() self:chooseHeld(s, rebuild) end },
                            { list = true, text = T(_("Period: %1"), period), short = period, tap = function()
-                               local options = {}
-                               for i, p in ipairs(Dashboard.PERIODS) do options[i] = { value = p.days, label = p.label } end
-                               choose(_("Period"), options, s.days, function(v) set("days", v)() end)
+                               Dashboard.choosePeriod(_("Period"), s.days, function(v) set("days", v)() end)
                            end } }, nil, true),
             Block.segments({ option(_("Name"), "sort", "name", sort), option(_("Rate"), "sort", "rate", sort),
                              option(_("Total"), "sort", "total", sort) }, _("Sort"), true),
@@ -201,21 +198,16 @@ function Advanced:chooseValue(s, key, done)
 end
 
 function Advanced:exploreMenu(s, done)
-    local dialog
-    local function button(text, fn)
-        return { { text = text, callback = function()
-            UIManager:close(dialog)
-            fn()
+    Dashboard.list(nil, {
+        { text = (s.all and "✓ " or "") .. _("Include time that wasn't recorded"), tap = function()
+            s.all = not s.all or nil
             done()
-        end } }
-    end
-    dialog = ButtonDialog:new{ buttons = {
-        button((s.all and "✓ " or "") .. _("Include time that wasn't recorded"), function() s.all = not s.all or nil end),
-        button(_("Start over"), function()
+        end },
+        { text = _("Start over"), tap = function()
             s.by1, s.by2, s.days, s.filters, s.sort, s.show, s.all = "mode", nil, 30, {}, nil, nil, nil
-        end),
-    } }
-    UIManager:show(dialog)
+            done()
+        end },
+    })
 end
 
 ------------------------------------------------------------ comparing periods

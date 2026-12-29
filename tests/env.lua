@@ -101,7 +101,18 @@ local plain = { new = function(_, t) return t end }
 provide("ui/geometry", plain)
 provide("ui/gesturerange", plain)
 for _, kind in ipairs({ "buttondialog", "confirmbox", "infomessage" }) do
-    provide("ui/widget/" .. kind, { new = function(_, t) t.kind = kind return t end })
+    provide("ui/widget/" .. kind, { new = function(_, t)
+        t.kind = kind
+        if kind == "buttondialog" then
+            t.movable = { {} }
+            function t:getButtonById(id)
+                for _, row in ipairs(self.buttons) do
+                    for _, b in ipairs(row) do if b.id == id then return { onFocus = function() end } end end
+                end
+            end
+        end
+        return t
+    end })
 end
 local Container = {}
 Container.__index = Container

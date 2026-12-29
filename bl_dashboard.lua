@@ -3,6 +3,7 @@
 
 local Analysis = require("bl_analysis")
 local ButtonDialog = require("ui/widget/buttondialog")
+local Draw = require("bl_draw")
 local InfoMessage = require("ui/widget/infomessage")
 local Screen = require("device").screen
 local Pages = require("bl_page")
@@ -50,20 +51,52 @@ function Dashboard.periodButtons(current, on_choose, skip, label, extra)
     return Block.segments(cells, label)
 end
 
-function Dashboard.choose(title, options, current, on_choose)
-    local dialog
-    local buttons = {}
-    for __, option in ipairs(options) do
-        buttons[#buttons + 1] = { {
-            text = (option.value == current and "✓ " or "") .. option.label,
+--- A list to choose from: KOReader's own, in the look of the pages, with the
+-- fonts, square corners and black for what is selected. rows: { { text, selected, tap } }
+function Dashboard.list(title, rows)
+    local dialog, current
+    local font, buttons = Draw.face.normal, {}
+    for i, row in ipairs(rows) do
+        local button = {
+            text = row.text, id = row.selected and "current" or nil, align = "left",
+            font_face = font.orig_font, font_size = font.orig_size, font_bold = false,
             callback = function()
                 UIManager:close(dialog)
-                on_choose(option.value)
+                row.tap()
             end,
-        } }
+        }
+        if row.selected then current = button end
+        buttons[i] = { button }
     end
-    dialog = ButtonDialog:new{ title = title, title_align = "center", buttons = buttons, rows_per_page = 8 }
+    local function build()
+        return ButtonDialog:new{ title = title, info_face = Draw.face.title, info_padding = Draw.px(5),
+                                 buttons = buttons, rows_per_page = 8, width_factor = 0.7 }
+    end
+    dialog = build()
+    -- No option for these two, so they reach inside the dialog. Should a newer
+    -- KOReader differ there, the list still opens: with a tick, and its own corners.
+    if current and not pcall(function() dialog:getButtonById("current"):onFocus() end) then
+        current.text = "✓ " .. current.text
+        dialog = build()
+    end
+    pcall(function() dialog.movable[1].radius = 0 end)
     UIManager:show(dialog)
+end
+
+function Dashboard.choose(title, options, current, on_choose)
+    local rows = {}
+    for i, option in ipairs(options) do
+        rows[i] = { text = option.label, selected = option.value == current,
+                    tap = function() on_choose(option.value) end }
+    end
+    Dashboard.list(title, rows)
+end
+
+--- The same choice as periodButtons, from a list.
+function Dashboard.choosePeriod(title, current, on_choose)
+    local options = {}
+    for i, p in ipairs(Dashboard.PERIODS) do options[i] = { value = p.days, label = p.label } end
+    Dashboard.choose(title, options, current, on_choose)
 end
 
 function Dashboard.open(build)
@@ -110,7 +143,7 @@ function Dashboard:tab(key, build)
         self.main = open(with_tabs)
         -- these hold on to the page, and to the book it was opened from
         self.main.on_close = function()
-            self.main, self.extra, self.status, self.setRecording = nil, nil, nil, nil
+            self.main, self.extra, self.year_rates, self.status, self.setRecording = nil, nil, nil, nil, nil
         end
     end
     return self.main
@@ -630,13 +663,13 @@ function Dashboard:costPage(by, held)
             }))
             if #groups > 0 then
                 local said, why = answer(by, self.extra)
-                add(blocks, Block.band(by == "wifi" and _("What Wi-Fi adds") or _("What light adds"), _("while reading, last 60 days"), nil, _("last 60 days")),
+                add(blocks, Block.band(by == "wifi" and _("What Wi-Fi adds") or _("What light adds"), _("while reading, last 60 days"), { short = _("last 60 days") }),
                     Block.statement{ { said, "row" }, { why } })
             end
         end
         local period = self.periodLabel(days):lower()
         local chart = { Block.band(_("Used per hour"), held and Text.with(other, held[other])
-            or T(_("%1, %2"), all_use and _("all use") or _("while reading"), period), nil, not held and period or nil) }
+            or T(_("%1, %2"), all_use and _("all use") or _("while reading"), period), { short = not held and period or nil }) }
         local items, unsure = {}, false
         for i, g in ipairs(groups) do
             local name = g.names[1]
@@ -699,13 +732,11 @@ end
 function Dashboard:answers()
     local store, now = self.store, self.now()
     local a = { level = now.batt, charging = now.charging == 1, first = Analysis.firstTime(store) }
-    -- the last 14 days if they say enough, else 60
-    local function rate(filters)
-        local recent = Analysis.total(store, { filters = filters, since = self.since(14) })
-        if recent and recent.solid then return recent end
-        return Analysis.total(store, { filters = filters, since = self.since(60) })
+    -- for Reading left: the last 14 days if they say enough, else 60
+    a.reading = Analysis.total(store, { filters = Analysis.reading(), since = self.since(14) })
+    if not (a.reading and a.reading.solid) then
+        a.reading = Analysis.total(store, { filters = Analysis.reading(), since = self.since(60) })
     end
-    a.reading, a.asleep = rate(Analysis.reading()), rate{ mode = "sleep" }
     local usual = Analysis.total(store, { since = self.since(30) })
     a.usual = usual and usual.secs >= 2 * DAY and usual.drop >= 5 and usual.solid and usual or nil
     for __, s in ipairs(Analysis.sleeps(store, self.since(60))) do
@@ -761,6 +792,26 @@ end
 
 function Dashboard:overviewPage()
     local a = self:answers()
+    -- what is used per hour, over the period chosen; Reading left keeps its own
+    local period, rates
+    local function load()
+        period = self.prefs.rate_days or 30
+        rates = period == YEAR and self.year_rates
+        if rates then return end
+        local since = self.since(period)
+        rates = { reading = Analysis.total(self.store, { filters = Analysis.reading(), since = since }),
+                  asleep = Analysis.total(self.store, { filters = { mode = "sleep" }, since = since }) }
+        -- slow to add up, and a few minutes more don't change it: once a visit
+        if period == YEAR then self.year_rates = rates end
+    end
+    load()
+    local function choosePeriod(page)
+        self.choosePeriod(_("Used per hour"), period, function(value)
+            self.prefs.rate_days = value
+            load()
+            page:rebuild()
+        end)
+    end
     return self:tab("overview", function(_page, compact)
         local size = compact == 2 and "compact" or compact == 1 and "figure" or "huge"
         local reading = a.reading and a.reading.solid and a.reading.rate > 0 and a.reading or nil
@@ -783,13 +834,13 @@ function Dashboard:overviewPage()
                 left,
             }, { size = size }),
             self:newsRow(a, self.status(), reading),
-            Block.band(_("Used per hour")),
+            Block.band(_("Used per hour"), self.periodLabel(period), { tap = choosePeriod, list = true }),
             Block.cells({
-                rateCell(_("Reading"), a.reading, _("from %1 of reading"), function()
+                rateCell(_("Reading"), rates.reading, _("from %1 of reading"), function()
                     self.prefs.all_use = false -- the figure tapped is about reading
                     self:goTo("causes")
                 end),
-                rateCell(_("Asleep"), a.asleep, _("from %1 asleep"), function() self:goTo("sleeps") end),
+                rateCell(_("Asleep"), rates.asleep, _("from %1 asleep"), function() self:goTo("sleeps") end),
             }, { size = size }),
         }
         local function level()
@@ -797,8 +848,8 @@ function Dashboard:overviewPage()
             self:levelPage()
         end
         local chart = {
-            Block.band(_("Last 24 hours"), T(_("used %1"), a.day_used and Text.percent(a.day_used) or "–"), level),
-            Block.level{ timeline = a.day, from = a.now - DAY, to = a.now, min = compact == 2 and 95 or 150, now = true, strip = true, tap = level },
+            Block.band(_("Last 24 hours"), T(_("used %1"), a.day_used and Text.percent(a.day_used) or "–"), { tap = level }),
+            Block.level{ timeline = a.day, from = a.now - DAY, to = a.now, min = compact == 2 and 80 or 150, now = true, strip = true, tap = level },
             -- always all three, so the page keeps its shape
             Block.legend({ { style = "awake", label = Text.state("awake") }, { style = "sleep", label = Text.state("sleep") },
                 { style = "charging", label = Text.state("charging") } }, true),
