@@ -243,9 +243,9 @@ local function chargeMarks(charges, from, to, words)
     return marks
 end
 
-function Dashboard:levelPage()
+function Dashboard:levelPage(initial_days)
     local prefs = self.prefs
-    local days, back = prefs.level_days or 1, 0
+    local days, back = initial_days or prefs.level_days or 1, 0
     local timeline, totals, from, to, selected, marks
     local cycles, cycle, charge -- with CHARGE: all of them, the one shown, and the charging before it
     local first = Analysis.firstTime(self.store)
@@ -645,14 +645,15 @@ local function answer(by, extra)
 end
 
 -- by: "brightness" or "wifi"; held: { key = value } when one of the other's bars was tapped
-function Dashboard:costPage(by, held)
+function Dashboard:costPage(by, held, scope)
+    scope = scope or self.prefs
     local other = by == "wifi" and "brightness" or "wifi"
     if not held then
-        self.prefs.cause = by
+        scope.cause = by
         self.extra = self.extra or Analysis.extra(self.store, self.since(60)) -- once a visit
     end
     local function build()
-        local filters = self.prefs.all_use and { mode = "awake" } or Analysis.reading()
+        local filters = scope.all_use and { mode = "awake" } or Analysis.reading()
         for key, value in pairs(held or {}) do filters[key] = value end
         local days = self.prefs.cost_days or 30
         local groups, most = Analysis.group(self.store, { by = { by }, filters = filters, since = self.since(days) }), 0
@@ -662,16 +663,17 @@ function Dashboard:costPage(by, held)
         local function set(key, value)
             return function(page)
                 self.prefs[key] = value
+                scope[key] = value
                 if held then self.main:changed() end -- it goes by the same choices
                 page:rebuild()
             end
         end
-        local all_use = self.prefs.all_use
+        local all_use = scope.all_use
         local blocks = {}
         if not held then
             add(blocks, Block.segments({
-                { text = _("Light"), selected = by ~= "wifi", tap = by == "wifi" and function() self:costPage("brightness") end },
-                { text = _("Wi-Fi"), selected = by == "wifi", tap = by ~= "wifi" and function() self:costPage("wifi") end },
+                { text = _("Light"), selected = by ~= "wifi", tap = by == "wifi" and function() self:costPage("brightness", nil, scope) end },
+                { text = _("Wi-Fi"), selected = by == "wifi", tap = by ~= "wifi" and function() self:costPage("wifi", nil, scope) end },
             }))
             if #groups > 0 then
                 local said, why = answer(by, self.extra)
@@ -693,7 +695,7 @@ function Dashboard:costPage(by, held)
                 sub = Text.hours(g.secs),
                 parts = g.solid and most > 0 and { { math.max(0, g.rate) / most, "awake" } } or nil,
                 opens = not held or nil,
-                tap = not held and function() self:costPage(other, { [by] = name }) end or nil,
+                tap = not held and function() self:costPage(other, { [by] = name }, scope) end or nil,
             }
         end
         local wide = isWide() and #groups > 0
@@ -745,13 +747,16 @@ function Dashboard:answers()
     local store, now = self.store, self.now()
     local a = { level = now.batt, charging = now.charging == 1, first = Analysis.firstTime(store) }
     -- for Reading left: the last 14 days if they say enough, else 60
+    a.reading_days = 14
     a.reading = Analysis.total(store, { filters = Analysis.reading(), since = self.since(14) })
     if not (a.reading and a.reading.solid) then
+        a.reading_days = 60
         a.reading = Analysis.total(store, { filters = Analysis.reading(), since = self.since(60) })
     end
     local usual = Analysis.total(store, { since = self.since(30) })
     a.usual = usual and usual.secs >= 2 * DAY and usual.drop >= 5 and usual.solid and usual or nil
     for __, s in ipairs(Analysis.sleeps(store, self.since(60))) do
+        a.latest_sleep = s
         if s.long then a.sleep = s end
         if s.unusual and s.end_ts >= self.since(7) then a.bad_sleep = s end -- the newest
     end
@@ -849,15 +854,13 @@ function Dashboard:overviewPage()
             Block.band(_("Used per hour"), self.periodLabel(period), { tap = choosePeriod, list = true }),
             Block.cells({
                 rateCell(_("Reading"), rates.reading, _("from %1 of reading"), function()
-                    self.prefs.all_use = false -- the figure tapped is about reading
-                    self:goTo("causes")
+                    self:costPage(self.prefs.cause or "brightness", nil, { all_use = false })
                 end),
                 rateCell(_("Asleep"), rates.asleep, _("from %1 asleep"), function() self:goTo("sleeps") end),
             }, { size = size }),
         }
         local function level()
-            self.prefs.level_days = 1
-            self:levelPage()
+            self:levelPage(1)
         end
         local chart = {
             Block.band(_("Last 24 hours"), T(_("used %1"), a.day_used and Text.percent(a.day_used) or "–"), { tap = level }),
@@ -868,7 +871,8 @@ function Dashboard:overviewPage()
         }
         local side = isWide() and chart or nil
         if not side then add(blocks, unpack(chart)) end
-        return { title = _("Battery log"), blocks = blocks, side = side, fit = true }
+        return { title = _("Battery log"), blocks = blocks, side = side, fit = true,
+                 menu = function() require("bl_diagnostics").menu(self, a, period) end }
     end)
 end
 

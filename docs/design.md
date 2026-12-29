@@ -92,9 +92,13 @@ checked on a device.
 ## The database
 
 `koreader/settings/batterylog.sqlite3` holds the samples and the processes. The `intervals` view pairs up the samples,
-and `cycles` keeps the charge cycles that are over, so they needn't be worked out again.
+and `cycles` caches completed calculations. A cycle stays out of the cache until another starts and the
+20-sample window after its last interval is available. A later gauge reading inside that window can change
+the drain estimate. Version 2 clears the derived cache and preserves samples and process records.
+The `used_gauge` column identifies the source of each measured drop. Coverage counts overlapping wall-clock
+seconds once and includes charging. The two drain source totals exclude charging.
 
-**The file says which version its tables have** (`PRAGMA user_version`, now 1). To change a table, raise `VERSION`
+**The file says which version its tables have** (`PRAGMA user_version`, now 2). To change a table, raise `VERSION`
 in `bl_store.lua` and bring older files up to date in `Store:prepare`. The view needs no version: the plugin
 replaces it whenever its text has changed.
 
@@ -198,3 +202,8 @@ records are invented to cause trouble: clocks that jump, crashes, time zones, a 
 years of use.
 
 The tests can't show you how a page looks, and they skip `bl_draw.lua` (drawing).
+
+For a visual regression check, run `KO_DIR=/path/to/koreader/emulator python3 tools/check-screenshots.py 1071dca`.
+The emulator directory must contain `luajit` and `reader.lua`. The script compares synthetic Days and Level
+widgets at two screen sizes against that Git revision. Use another revision to change the baseline.
+The fixtures exercise `bl_widgets.lua`, `bl_charts.lua`, `bl_draw.lua` and the page layout in `bl_page.lua`.

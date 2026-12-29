@@ -297,12 +297,39 @@ function BatteryLog:addToMainMenu(menu_items)
             {
                 text = _("Record background processes"),
                 checked_func = function() return setting("processes") end,
-                callback = function() toggle("processes") end,
+                callback = function()
+                    toggle("processes")
+                    record(Recorder.resetProcesses)
+                end,
             },
             {
                 text = _("Record book titles"),
                 checked_func = function() return setting("record_titles") end,
-                callback = function() toggle("record_titles") end,
+                callback = function()
+                    toggle("record_titles")
+                    if not setting("record_titles") then
+                        UIManager:show(require("ui/widget/infomessage"):new{
+                            text = _("Previously recorded titles remain in the log. Choose Remove recorded book titles to delete them."),
+                        })
+                    end
+                end,
+            },
+            {
+                text = _("Remove recorded book titles"),
+                callback = function()
+                    UIManager:show(require("ui/widget/confirmbox"):new{
+                        text = _("Remove all book titles from the current log? This cannot be undone. Other data, recording settings, damaged copies and exported files stay unchanged."),
+                        ok_text = _("Remove titles"),
+                        ok_callback = function()
+                            require("bl_page").guard(function()
+                                getStore():removeTitles()
+                                UIManager:show(require("ui/widget/infomessage"):new{
+                                    text = _("Book titles removed from the current log."),
+                                })
+                            end)
+                        end,
+                    })
+                end,
             },
             { text = _("Check the battery every (while in use)"), sub_item_table = intervals },
             {
@@ -317,10 +344,11 @@ function BatteryLog:addToMainMenu(menu_items)
                         return
                     end
                     UIManager:show(require("ui/widget/confirmbox"):new{
-                        text = ok and first and T(_("Delete everything recorded since %1? This can't be undone.\n\n"
+                        text = (ok and first and T(_("Delete everything recorded since %1? This can't be undone.\n\n"
                             .. "To keep a copy, first choose Save data for a computer on Battery log's Advanced page."),
                             require("bl_text").shortDate(first) .. os.date(" %Y", first))
-                            or _("Delete everything recorded? This can't be undone."),
+                            or _("Delete everything recorded? This can't be undone."))
+                            .. "\n\n" .. _("Exported files will not be deleted."),
                         ok_text = _("Delete all records"),
                         ok_callback = function()
                             require("bl_page").guard(function()

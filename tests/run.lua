@@ -119,6 +119,8 @@ local function allPages(store, prefs)
     page("one day", function() Dashboard:dayPage(Text.dayStart(Env.now, -30)) end)
     page("wi-fi", function() Dashboard:costPage("wifi") end)
     page("explore by hour", function() Advanced:explore{ by1 = "hour", days = 30, filters = {} } end)
+    page("trend", function() require("bl_diagnostics").trend(store) end)
+    page("measurements", function() require("bl_diagnostics").measurements(store, Dashboard:answers(), 30) end)
     page("compare", function() Advanced:compare() end)
     page("cycles", function() Advanced:cycles() end)
     page("processes", function() Advanced:processes() end)
@@ -214,6 +216,78 @@ local function newRecorder(store)
     function r.go(secs, reason) r.up, r.wall = r.up + secs, r.wall + secs r.recorder:sample(reason) end
     return r
 end
+
+test("recorder: toggling processes starts a fresh baseline immediately", function()
+    local store = newStore()
+    local r = newRecorder(store)
+    local enabled = false
+    r.recorder.track_processes = function() return enabled end
+    r.recorder.collector.processes = function() return r.up end
+    r.recorder.collector.processDelta = function(a, b)
+        return { { name = "reader", cpu_s = b - a } }
+    end
+    r.go(0, "start")
+    enabled = true
+    r.recorder:resetProcesses()
+    r.go(900, "tick")
+    same(store.procs[1].cpu_s, 900)
+    enabled = false
+    r.recorder:resetProcesses()
+    r.go(600, "tick")
+    enabled = true
+    r.recorder:resetProcesses()
+    r.go(900, "tick")
+    same(store.procs[2].cpu_s, 900)
+end)
+
+test("recorder: failed writes keep at most 500 process rows even in batches", function()
+    local store = newStore()
+    store.flush = function() error("busy") end
+    local r = newRecorder(store)
+    r.recorder.collector.processDelta = function()
+        local rows = {}
+        for i = 1, 12 do rows[i] = { name = tostring(i), cpu_s = 1 } end
+        return rows
+    end
+    r.go(0, "start")
+    for i = 1, 60 do r.go(900, "tick") end
+    same(#store.procs, 500)
+    same(store.procs[500].end_ts, r.wall)
+end)
+
+test("privacy: remove persisted and pending titles without losing samples", function()
+    local store, at = history(NOW)
+    at(0, "start", { book = "Private" })
+    store:flush()
+    at(60, "tick")
+    store:removeTitles()
+    same(#store:query("SELECT id FROM samples WHERE book IS NULL"), 2)
+    same(#store:query("SELECT id FROM intervals WHERE book IS NULL"), 1)
+end)
+
+test("privacy: title-free CSV preserves process and device names and original data", function()
+    local store, at = history(NOW)
+    at(0, "start", { book = "Private" })
+    at(60, "tick")
+    store.procs[1] = { name = "reader" }
+    local dir = os.tmpname()
+    os.remove(dir)
+    os.execute("mkdir '" .. dir .. "'")
+    local ok, err = pcall(function()
+        Analysis.export(store, dir, "Device", true)
+        for _, name in ipairs({ "samples", "intervals", "processes" }) do
+            local f = assert(io.open(dir .. "/" .. name .. ".csv"))
+            local text = f:read("*a")
+            f:close()
+            assert(not text:find("Private"))
+            has(text, "Device")
+            if name == "processes" then has(text, "reader") end
+        end
+        same(#store:query("SELECT id FROM samples WHERE book = 'Private'"), 2)
+    end)
+    os.execute("rm -r '" .. dir .. "'")
+    if not ok then error(err, 0) end
+end)
 
 test("recorder: quick changes make one row, which keeps the first time and level", function()
     local store = newStore()
@@ -354,6 +428,34 @@ test("recorder: a write that failed isn't tried again at every sample", function
     store.flush = flush
 end)
 
+test("recorder: put back, such a clock doesn't fold what follows into the sample before", function()
+    local store = newStore()
+    local r = newRecorder(store)
+    r.go(0, "start")
+    r.go(300, "tick")
+    r.go(-3600, "tick")
+    for _ = 1, 3 do r.go(300, "tick") end
+    store:flush()
+    local rows = store:query("SELECT secs FROM intervals ORDER BY id")
+    same(#rows, 5)
+    for i = 3, 5 do same(rows[i].secs, 300, "interval " .. i) end
+end)
+
+test("recorder: a restart never folds samples together", function()
+    local store = newStore()
+    local r = newRecorder(store)
+    r.go(0, "start")
+    r.go(300, "tick")
+    store:flush()
+    -- the device restarted: a new recorder, and uptime runs from 0 again
+    local again = newRecorder(store)
+    again.up, again.wall = 20, r.wall + 60
+    again.go(0, "start")
+    again.go(300, "tick")
+    store:flush()
+    same(#store:query("SELECT id FROM samples"), 4)
+end)
+
 test("recorder: put back, a clock doesn't stop the samples where it stands in for uptime", function()
     local store = newStore()
     local r = newRecorder(store)
@@ -423,7 +525,7 @@ end)
 
 test("store: the file says which version its tables have", function()
     local store = newStore()
-    same(store:query("PRAGMA user_version")[1].user_version, 1)
+    same(store:query("PRAGMA user_version")[1].user_version, 2)
     store:write(function(conn) -- as 0.5 left it
         conn:exec("PRAGMA user_version = 0")
         conn:exec("DROP TABLE cycles")
@@ -432,7 +534,24 @@ test("store: the file says which version its tables have", function()
     end)
     local again = Store.new(store.path, false)
     same(#again:query("SELECT secs FROM cycles"), 0)
-    same(again:query("PRAGMA user_version")[1].user_version, 1)
+    same(again:query("PRAGMA user_version")[1].user_version, 2)
+end)
+
+test("store: upgrading version 1 keeps raw records and resets cached cycles", function()
+    local store, at = history()
+    at(0, "start")
+    at(HOUR, "tick", { batt = 94 })
+    store.procs[1] = { start_ts = NOW - HOUR, end_ts = NOW, mode = "awake", name = "reader", cpu_s = 1 }
+    store:flush()
+    store:write(function(conn)
+        conn:exec("PRAGMA user_version = 1")
+        conn:exec("INSERT INTO cycles (first, last) VALUES (1, 1)")
+    end)
+    local again = Store.new(store.path, false)
+    same(#again:query("SELECT complete FROM cycles"), 0)
+    same(#again:query("SELECT id FROM samples"), 2)
+    same(again:query("SELECT name FROM procs")[1].name, "reader")
+    same(Analysis.cycles(again)[1].drop_sum, 6)
 end)
 
 test("export: three files, with every kind of value in its own column", function()
@@ -486,6 +605,68 @@ test("store: the view is only written again when it changed", function()
     same(Env.views_made, 1, "views made after a change")
 end)
 
+test("store: failed clear retains buffered and persisted rows", function()
+    local store, at = history()
+    at(0, "start")
+    store:flush()
+    store:write(function(conn)
+        conn:exec([[CREATE TRIGGER fail BEFORE DELETE ON samples BEGIN SELECT RAISE(ABORT, 'blocked'); END]])
+    end)
+    at(60, "tick")
+    store.procs[1] = { name = "reader", cpu_s = 2 }
+    same(pcall(store.clear, store), false)
+    same(#store:query("SELECT id FROM samples"), 2)
+    same(#store:query("SELECT name FROM procs"), 1)
+end)
+
+test("cycles: late gauge movement changes a recently completed cycle", function()
+    local store, at = history()
+    at(0, "start", { charge_now = 900, charge_full = 1000, batt = 90 })
+    at(60, "tick", { batt = 89 })
+    at(60, "charging", { batt = 80, charging = 1 })
+    at(60, "unplugged", { batt = 90, charging = 0 })
+    at(60, "tick")
+    near(Analysis.cycles(store)[1].drop_sum, 10)
+    at(60, "tick", { charge_now = 895 })
+    near(Analysis.cycles(store)[1].drop_sum, 9)
+    for _ = 1, 20 do at(60, "tick") end
+    Analysis.cycles(store)
+    near(store:query("SELECT drop_sum FROM cycles")[1].drop_sum, 9)
+end)
+
+test("cycles: complete needs both charging events and uninterrupted observations", function()
+    for _, start in ipairs({ "unplugged", "start", "gap" }) do
+        local store, at = history()
+        at(0, start == "gap" and "unplugged" or start)
+        at(60, start == "gap" and "start" or "tick", { batt = 80 })
+        same(Analysis.cycles(store)[1].complete, false)
+        at(60, "charging", { charging = 1 })
+        at(60, "unplugged", { charging = 0, batt = 100 })
+        for _ = 1, 20 do at(60, "tick") end
+        for _ = 1, 2 do -- fresh, then cached
+            same(Analysis.cycles(store)[1].complete, start == "unplugged", start)
+        end
+    end
+end)
+
+test("cycles: invalid durations count toward neither awake nor total time", function()
+    local store, at = history()
+    at(0, "start")
+    at(60, "tick")
+    at(367 * DAY, "tick", { batt = 80 })
+    local c = Analysis.cycles(store)[1]
+    same(c.secs, 60)
+    same(c.awake, 60)
+end)
+
+test("processes: historical range extends beyond last snapshot", function()
+    local store = newStore()
+    store.procs[1] = { start_ts = 100, end_ts = 200, mode = "awake", name = "reader", cpu_s = 10 }
+    local lists, secs = Analysis.processes(store, 150, 300)
+    same(secs.awake, 50)
+    near(lists.awake[1].cpu_s, 5)
+end)
+
 test("store: clear leaves nothing", function()
     local store, at = history()
     for _ = 1, 3 do
@@ -493,6 +674,7 @@ test("store: clear leaves nothing", function()
         at(HOUR, "unplugged", { charging = 0 })
         at(DAY, "tick", { batt = 50 })
     end
+    for _ = 1, 20 do at(60, "tick") end
     Analysis.cycles(store)
     assert(#store:query("SELECT * FROM cycles") > 0, "no cycles were kept")
     store:clear()
@@ -1199,12 +1381,48 @@ test("pages: a list still opens if KOReader's dialog has changed inside", functi
     same(ok and said or tostring(said), "One, ✓ Two")
 end)
 
+test("diagnostics: clipped gauge and percentage time leave unknown gaps", function()
+    local store, at = history(NOW - 4 * HOUR)
+    at(0, "start", { charge_now = 1000, charge_full = 1000 })
+    at(HOUR, "tick", { charge_now = 990, batt = 99 })
+    at(HOUR, "tick", { charge_now = 0, batt = 98 })
+    at(HOUR, "start")
+    local c = Analysis.coverage(store, NOW - 3.5 * HOUR, NOW)
+    same(c.gauge, HOUR / 2)
+    same(c.percent, HOUR)
+    same(c.known, 1.5 * HOUR)
+    same(c.missing, 2 * HOUR)
+end)
+
+test("diagnostics: shortcuts preserve selected range and filters", function()
+    local prefs = { level_days = 30, cause = "brightness", all_use = true }
+    open(manyDays(30), prefs)
+    local _, page = Env.paint()
+    page.def.blocks[5].tap(page)
+    same(prefs.level_days, 30)
+    Dashboard:goTo("overview")
+    page.def.menu()
+    local buttons = Env.dialog.buttons
+    buttons[4][1].callback()
+    has(Env.paint(), "What Wi-Fi adds")
+    same(prefs.cause, "brightness")
+    same(prefs.all_use, true)
+    Dashboard:goTo("overview")
+    page.def.menu()
+    Env.dialog.buttons[2][1].callback()
+    has(Env.paint(), "Measurements")
+    Env.closeAll()
+end)
+
 test("pages: Reading on the first page opens Causes about reading", function()
     local prefs = { all_use = true }
     open(manyDays(30), prefs)
     local _text, page = Env.paint()
     page.def.blocks[4].tap(page, 10, 10, page.dimen.w)
     has(Env.paint(), "while reading, last 30 days")
+    same(prefs.all_use, true)
+    Dashboard:goTo("causes")
+    has(Env.paint(), "all use, last 30 days")
     Env.closeAll()
 end)
 
@@ -1685,7 +1903,7 @@ end)
 test("weak spot: cycles worked out by an older version's rules are thrown away", function()
     local store, path = newStore()
     store:write(function(conn)
-        conn:exec("INSERT INTO cycles VALUES (1, 5, 0, 1, 1, 100, 10, 1, 90, 1)")
+        conn:exec("INSERT INTO cycles VALUES (1, 5, 0, 1, 1, 100, 10, 1, 90, 1, 0)")
         conn:exec("DROP VIEW intervals")
         conn:exec("CREATE VIEW intervals AS SELECT 1 AS id")
     end)

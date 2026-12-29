@@ -36,6 +36,16 @@ Swipe left or right to turn pages, and down to go back. Your own gestures keep w
 If you tap a button or chart, Battery log uses the tap; anywhere else, your tap gestures work. If a gesture moves
 you in the book or closes it, Battery log closes too.
 
+Open **Overview → ⋯** for battery diagnostics. Jump to the latest sleep of at least an hour, compare
+frontlight or Wi-Fi use while reading, or compare the last seven days with the previous seven.
+**Reading drain over time** compares twelve 30-day periods. Different reading habits can change these rates,
+so a rise alone does not show battery wear.
+
+**Reading left and measurements** shows the reading time and estimated rate error behind the forecast.
+The other measurements follow the period selected under **Used per hour**. They show how much time was
+recorded, how much is missing, how many sleeps fell entirely within the period, and how often the plugin
+used the fuel gauge or the battery percentage. Opening a shortcut leaves your saved filters in place.
+
 Now read as usual. Expect the first estimates after about a day and the first tips after about a week.
 
 <img src="screenshots/first-day.png" width="260" alt="Just installed: recording since today, nothing measured yet">
@@ -122,6 +132,9 @@ costs more, and the page points to that one bad night.
 
 ### "Is my battery wearing out?"
 
+A **Complete** cycle has records from unplugging to plugging in again without gaps. A **Partial** cycle
+includes an ongoing discharge or one with missing observations.
+
 **Advanced → Charge cycles** shows how long each charge lasted, and how long a full one would have. If the
 numbers fall over the months, your battery may be aging. You may also just be reading more, or with a brighter
 light.
@@ -146,7 +159,8 @@ To work on a computer instead, choose **Advanced → Save data for a computer**.
 how far the battery fell.
 
 **Before you share these files,** know what is in them: when you used your device and when it slept, its model, the
-processes that ran, and book titles if you ever recorded them.
+processes that ran, and any book titles still in the log. Choose **Advanced → Save CSV files without book titles**
+to leave the title fields blank. Both options replace the same three files. Deleting the log leaves exports in place.
 
 ## Settings
 
@@ -156,7 +170,8 @@ In **Tools → Battery log**:
 |---|---|---|
 | Keep recording | on | If you turn it off, you keep what is already recorded |
 | Record background processes | on | Needed to find the cause of a bad night, but the most work for the device |
-| Record book titles | off | Lets you compare books in Explore. Turning it off keeps the titles already recorded; only *Delete all recorded data* removes them |
+| Record book titles | off | Lets you compare books in Explore. Turning it off keeps the titles already recorded |
+| Remove recorded book titles | | Clears titles in the current log. Recording settings, damaged copies and exports stay unchanged |
 | Check the battery every | 2 min | Only while you use the device |
 | Delete all recorded data | | Asks first. You can't undo it |
 

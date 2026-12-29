@@ -256,6 +256,22 @@ function Analysis.total(store, opts)
     return Analysis.group(store, opts)[1]
 end
 
+-- Count each wall-clock second once, even if the clock moved back. Times
+-- before recording began and after the latest sample are also unobserved.
+function Analysis.coverage(store, since, till)
+    local seen, gauge, percent, cursor = 0, 0, 0, since
+    store:each(pieces({ since = since, till = till }) .. [[
+        SELECT s, e, charging, used_gauge FROM part
+        WHERE mode NOT IN ('unknown', 'off') AND e > s ORDER BY s]], function(v)
+        local duration = math.max(0, v[2] - math.max(cursor, v[1]))
+        seen, cursor = seen + duration, math.max(cursor, v[2])
+        if v[3] == 0 then
+            if v[4] == 1 then gauge = gauge + duration else percent = percent + duration end
+        end
+    end)
+    return { known = seen, missing = till - since - seen, gauge = gauge, percent = percent }
+end
+
 --- Totals per mode: { awake = { secs, drop, rate }, sleep = ..., closed = ... }
 function Analysis.totals(store, since, till)
     local totals = {}
@@ -421,20 +437,26 @@ function Analysis.cycles(store, newest)
     local list = store:query("SELECT * FROM cycles ORDER BY first")
     local last, kept = list[#list], #list
     for __, r in ipairs(store:query(string.format([[
-            SELECT *, (SELECT ts FROM samples WHERE id = first) AS start_ts,
+            SELECT *, (valid AND (SELECT reason = 'unplugged' FROM samples WHERE id = first)
+                            AND (SELECT reason = 'charging' FROM samples WHERE id = last + 1)) AS complete,
+                   (SELECT ts FROM samples WHERE id = first) AS start_ts,
                    (SELECT ts FROM samples WHERE id = last + 1) AS end_ts,
                    (SELECT batt FROM samples WHERE id = first) AS level_from,
                    (SELECT batt FROM samples WHERE id = last + 1) AS level_to,
                    (SELECT MAX(charging) FROM samples WHERE id IN (last + 1, last + 2)) AS plugged
             FROM (SELECT MIN(id) AS first, MAX(id) AS last,
                          SUM(CASE WHEN secs BETWEEN 0 AND %d THEN secs ELSE 0 END) AS secs,
-                         SUM(CASE WHEN mode = 'awake' THEN secs ELSE 0 END) AS awake, SUM(drop_pct) AS drop_sum
+                         SUM(CASE WHEN mode = 'awake' AND secs BETWEEN 0 AND %d THEN secs ELSE 0 END) AS awake,
+                         MIN(CASE WHEN mode IN ('awake', 'sleep') AND secs BETWEEN 0 AND %d
+                                  AND drop_pct IS NOT NULL THEN 1 ELSE 0 END) AS valid,
+                         SUM(drop_pct) AS drop_sum
                   FROM (SELECT *, SUM(charging) OVER (ORDER BY id) AS cycle FROM intervals WHERE id > %d)
-                  WHERE charging = 0 GROUP BY cycle) ORDER BY first]], LONGEST, last and last.last or 0))) do
+                  WHERE charging = 0 GROUP BY cycle) ORDER BY first]], LONGEST, LONGEST, LONGEST, last and last.last or 0))) do
         r.drop_sum = r.drop_sum or 0
         local rise = last and (r.level_from or 0) - (last.level_to or 0)
         if last and last.plugged ~= 1 and rise <= 1 and r.first - last.last == 2 then
             -- the level only wavered: nothing was plugged in
+            last.complete = 0 -- a gap in the observed discharge
             last.drop_sum = last.drop_sum + r.drop_sum - rise
             last.awake = last.awake + r.awake
             local between_them = r.start_ts - last.end_ts
@@ -445,7 +467,7 @@ function Analysis.cycles(store, newest)
             list[#list + 1] = r
         end
     end
-    -- a cycle can't change any more once there is one after it
+    -- The final cycle may still grow. The store also checks the gauge lookahead.
     local over = {}
     for i = kept + 1, #list - 1 do over[#over + 1] = list[i] end
     if #over > 0 then pcall(store.keepCycles, store, over) end
@@ -456,6 +478,7 @@ function Analysis.cycles(store, newest)
         -- the time that was measured still holds, and so does the later end
         if math.abs(c.end_ts - c.start_ts - c.secs) > HOUR then c.start_ts = math.floor(c.end_ts - c.secs) end
         local drop, days = c.drop_sum, (c.end_ts - c.start_ts) / DAY
+        c.complete = c.complete == 1
         c.current = i == #list and c.plugged ~= 1
         c.full_days = drop >= 20 and days * 100 / drop or nil
         if drop >= 5 or (newest and i == #list) then result[#result + 1] = c end
@@ -534,7 +557,8 @@ end
 function Analysis.processes(store, since, till)
     local range = string.format("end_ts > %d AND start_ts < %d", math.floor(since), math.floor(till or 1e11))
     if till and till < os.time() then -- they follow each other: none after the first that ends later
-        range = range .. string.format(" AND end_ts <= (SELECT MIN(end_ts) FROM procs WHERE end_ts >= %d)", math.floor(till))
+        range = range .. string.format(" AND end_ts <= COALESCE((SELECT MIN(end_ts) FROM procs WHERE end_ts >= %d), %d)",
+            math.floor(till), math.floor(till))
     end
     -- only the share of a record that lies inside the period
     local share = string.format("CASE WHEN end_ts > start_ts THEN (MIN(end_ts, %d) - MAX(start_ts, %d)) * 1.0"
@@ -606,7 +630,7 @@ end
 
 --- Writes intervals.csv, samples.csv and processes.csv into dir, a row at a
 -- time: a year of samples is too much to hold in memory on a reader.
-function Analysis.export(store, dir, device_name)
+function Analysis.export(store, dir, device_name, omit_titles)
     local counts = {}
     for __, t in ipairs({
         { "intervals", "intervals", "id" },
@@ -620,7 +644,9 @@ function Analysis.export(store, dir, device_name)
         local count = 0
         local ok, err = pcall(store.each, store, "SELECT * FROM " .. t[2] .. " ORDER BY " .. t[3], function(values)
             local out = { csvValue(device_name) }
-            for i = 1, #columns do out[i + 1] = csvValue(values[i]) end
+            for i, column in ipairs(columns) do
+                out[i + 1] = omit_titles and column == "book" and "" or csvValue(values[i])
+            end
             assert(f:write(table.concat(out, ","), "\n"))
             count = count + 1
         end)

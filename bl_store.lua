@@ -17,12 +17,13 @@ local TEXT_COLUMNS = { reason = true, mode = true, context = true, top = true,
                        doc_type = true, book = true, governor = true }
 local PROC_COLUMNS = { "start_ts", "end_ts", "mode", "name", "cpu_s" }
 -- charge cycles that are over, so that Analysis.cycles needn't go through everything
-local CYCLE_COLUMNS = { "first", "last", "start_ts", "end_ts", "secs", "level_from", "level_to", "awake", "drop_sum", "plugged" }
+local CYCLE_COLUMNS = { "first", "last", "start_ts", "end_ts", "secs", "level_from", "level_to", "awake", "drop_sum", "plugged", "complete" }
 
 -- The version of the tables, kept in the file (PRAGMA user_version). Files from
 -- before 0.6 say 0. To change a table: raise this, and bring older files up to
 -- date in Store:prepare. The view needs no version: it is compared as text.
-local VERSION = 1
+local VERSION = 2 -- rebuild cycles with completeness, corrected awake time and gauge lookahead
+local GAUGE_LOOKAHEAD = 20
 
 -- A sample is the state from its time until the next one. This view pairs them
 -- up: the state columns come from the first, the counters and the battery drop
@@ -34,6 +35,13 @@ local VERSION = 1
 -- charging: also when the level rose by itself. A rise of 1% back to a level
 -- seen just before is the gauge wavering, and counts as negative drain. The
 -- "charging" sample is the moment of plugging in: until then nothing charged.
+local USE_GAUGE = [[a.charge_now > 0 AND b.charge_now > 0 AND a.charge_full > 0
+              AND abs((a.charge_now - b.charge_now) * 100.0 / a.charge_full - (a.batt - b.batt)) <= 1.5
+              AND (a.charge_now <> b.charge_now OR a.batt = b.batt
+                   OR EXISTS (SELECT 1 FROM samples c WHERE c.id BETWEEN a.id - 20 AND a.id + ]] .. GAUGE_LOOKAHEAD .. [[
+                              AND c.charge_now <> a.charge_now
+                              AND abs(c.charge_now - a.charge_now) * 100.0 / a.charge_full <= 1.5))]]
+
 local INTERVALS = [[
 CREATE VIEW intervals AS
 SELECT
@@ -57,19 +65,15 @@ SELECT
     -- The two move a sample or so apart, so a gauge that stood still while the
     -- percentage moved is still right, and counting both would count twice. Only
     -- if it doesn't move in small steps around then either is it no use.
-    CASE WHEN a.charge_now > 0 AND b.charge_now > 0 AND a.charge_full > 0
-              AND abs((a.charge_now - b.charge_now) * 100.0 / a.charge_full - (a.batt - b.batt)) <= 1.5
-              AND (a.charge_now <> b.charge_now OR a.batt = b.batt
-                   OR EXISTS (SELECT 1 FROM samples c WHERE c.id BETWEEN a.id - 20 AND a.id + 20
-                              AND c.charge_now <> a.charge_now
-                              AND abs(c.charge_now - a.charge_now) * 100.0 / a.charge_full <= 1.5))
+    CASE WHEN ]] .. USE_GAUGE .. [[
          THEN (a.charge_now - b.charge_now) * 100.0 / a.charge_full
          ELSE a.batt - b.batt END AS drop_pct,
     a.context, a.top, a.doc_type, a.book,
     a.fl_on, a.fl, a.fl_max, a.fl_pct, a.warmth, a.night, a.rotation,
     a.wifi, a.bt, a.ssh, a.temp, a.current_now, a.voltage_now,
     a.load1, a.mem_kb, a.governor,
-    b.page_turns, b.inputs, b.standby_s, b.suspend_s, b.cpu_s, b.rx_bytes, b.tx_bytes
+    b.page_turns, b.inputs, b.standby_s, b.suspend_s, b.cpu_s, b.rx_bytes, b.tx_bytes,
+    CASE WHEN ]] .. USE_GAUGE .. [[ THEN 1 ELSE 0 END AS used_gauge
 FROM samples a JOIN samples b ON b.id = a.id + 1]]
 
 --- on_damaged(), if given, is called when a damaged file was set aside.
@@ -123,7 +127,7 @@ function Store:prepare(conn)
         conn:exec("CREATE TABLE IF NOT EXISTS procs (start_ts NUMERIC, end_ts NUMERIC, "
             .. "mode TEXT, name TEXT, cpu_s NUMERIC)")
         if (tonumber(conn:rowexec("PRAGMA user_version")) or 0) < VERSION then
-            conn:exec("DROP TABLE IF EXISTS cycles") -- 1: cycles have their length; they are worked out again
+            conn:exec("DROP TABLE IF EXISTS cycles") -- derived data, rebuilt on demand
             conn:exec("PRAGMA user_version = " .. VERSION)
         end
         conn:exec("CREATE TABLE IF NOT EXISTS cycles (" .. table.concat(CYCLE_COLUMNS, " NUMERIC, ") .. " NUMERIC)")
@@ -182,7 +186,17 @@ function Store:flush()
 end
 
 function Store:keepCycles(rows)
-    self:write(function(conn) insert(conn, "cycles", CYCLE_COLUMNS, rows) end)
+    -- Even a completed cycle can change while the gauge lookahead fills in.
+    local limit = self:query("SELECT MAX(id) AS latest FROM samples")[1].latest
+    if not limit then return end
+    local stable = {}
+    for _, row in ipairs(rows) do
+        if row.last + GAUGE_LOOKAHEAD > limit then break end
+        stable[#stable + 1] = row
+    end
+    if #stable > 0 then
+        self:write(function(conn) insert(conn, "cycles", CYCLE_COLUMNS, stable) end)
+    end
 end
 
 --- Calls fn(values, header) for every row of a query, one at a time. values is
@@ -226,11 +240,18 @@ function Store:query(sql)
 end
 
 function Store:clear()
-    self.samples, self.procs = {}, {}
     self:write(function(conn)
         for _, name in ipairs({ "samples", "procs", "cycles" }) do conn:exec("DELETE FROM " .. name) end
     end)
+    self.samples, self.procs = {}, {}
     for _, tail in ipairs({ "", "-wal", "-shm", "-journal" }) do os.remove(self:damagedPath() .. tail) end
+end
+
+function Store:removeTitles()
+    self:write(function(conn)
+        conn:exec("UPDATE samples SET book = NULL WHERE book IS NOT NULL")
+    end)
+    for _, row in ipairs(self.samples) do row.book = nil end
 end
 
 return Store

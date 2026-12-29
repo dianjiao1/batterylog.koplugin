@@ -34,6 +34,13 @@ local function delta(now, before)
     return now - before
 end
 
+function Recorder:resetProcesses()
+    self.proc_snapshot, self.proc_up, self.proc_wall = nil, nil, nil
+    if self.track_processes() then
+        self:snapshotProcesses(self.clock.up(), self.clock.wall(), self.asleep and "sleep" or "awake")
+    end
+end
+
 function Recorder:snapshotProcesses(up, wall, mode)
     if not self.track_processes() then
         self.proc_snapshot = nil
@@ -106,7 +113,7 @@ function Recorder:sample(reason)
     local rows = self.store.samples
     local last = rows[#rows]
     if last and MERGEABLE[reason] and MERGEABLE[last.reason] and last.mode == row.mode
-       and up - last.up < MERGE_WITHIN then
+       and up >= last.up and up - last.up < MERGE_WITHIN then -- "up" can go back: see poll
         -- keep when it started and the battery then; take the newer state
         for _, k in ipairs({ "ts", "up", "batt", "charge_now" }) do row[k] = last[k] end
         for _, k in ipairs({ "page_turns", "inputs", "standby_s", "suspend_s",
@@ -123,7 +130,7 @@ function Recorder:sample(reason)
         table.remove(rows, 1)
         rows[1].reason = "start" -- what came before is lost, so the view calls it unknown
     end
-    if #self.store.procs > MAX_ROWS then table.remove(self.store.procs, 1) end
+    while #self.store.procs > MAX_ROWS do table.remove(self.store.procs, 1) end
     if FLUSH_ON[reason] or #rows >= FLUSH_ROWS then
         self:flush(reason == "exit" or reason == "off") -- the last chance
     end

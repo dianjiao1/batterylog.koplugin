@@ -212,15 +212,16 @@ end
 
 ------------------------------------------------------------ comparing periods
 
-function Advanced:compare()
+function Advanced:compare(store)
+    store = store or self.store
     local days = 7
     local sleeps -- the same for either choice
     return open(function()
         local now = os.time()
         local middle = now - days * 86400
         local function side(since, till)
-            local t = Analysis.totals(self.store, since, till)
-            t.reading = Analysis.total(self.store, { since = since, till = till,
+            local t = Analysis.totals(store, since, till)
+            t.reading = Analysis.total(store, { since = since, till = till,
                 filters = Analysis.reading() })
             return t
         end
@@ -270,7 +271,7 @@ function Advanced:compare()
                 blocks[#blocks + 1] = Block.band(m[2])
                 blocks[#blocks + 1] = Block.statement{ { verdict, "row" }, { rates }, { basis } }
                 if m[1] == "sleep" then
-                    sleeps = sleeps or Analysis.sleeps(self.store, Dashboard.since(60))
+                    sleeps = sleeps or Analysis.sleeps(store, Dashboard.since(60))
                     unusualSleeps(middle, now, _("Includes one unusual sleep"), _("Includes %1 unusual sleeps"))
                     unusualSleeps(middle - days * 86400, middle, _("One unusual sleep in the period before"),
                         _("%1 unusual sleeps in the period before"))
@@ -294,7 +295,7 @@ function Advanced:cycles()
             blocks[#blocks + 1] = Block.row{
                 text = Text.day(c.start_ts) .. " – " .. Text.day(c.end_ts),
                 right = T(_("%1 to %2"), (c.level_from or "?") .. "%", (c.level_to or "?") .. "%"),
-                sub = T(c.current and _("%1 so far, awake %2") or _("%1, awake %2"), Text.duration(c.end_ts - c.start_ts), Text.duration(c.awake))
+                sub = (c.complete and _("Complete") or _("Partial")) .. " · " .. T(c.current and _("%1 so far, awake %2") or _("%1, awake %2"), Text.duration(c.end_ts - c.start_ts), Text.duration(c.awake))
                     .. (c.full_days and " · " .. T(_("a full charge would last %1"),
                         Text.duration(c.full_days * 86400)) or ""),
             }
@@ -335,15 +336,17 @@ end
 
 ------------------------------------------------------------ export
 
-function Advanced:export()
+function Advanced:export(omit_titles)
     local dir = self.export_dir
     UIManager:show(ConfirmBox:new{
-        text = T(_("Save everything recorded as three CSV files, for a spreadsheet on a computer?\n\n%1\n\n"
+        text = (omit_titles and _("Save three CSV files without book titles? Process names and activity times are included.")
+            or _("Save three CSV files including any recorded book titles, process names and activity times?"))
+            .. T(_("\n\n%1\n\n"
             .. "Files saved there before are replaced."), dir),
         ok_text = _("Save"),
         ok_callback = function()
             lfs.mkdir(dir)
-            local ok, result = pcall(Analysis.export, self.store, dir, self.device_name)
+            local ok, result = pcall(Analysis.export, self.store, dir, self.device_name, omit_titles)
             UIManager:show(InfoMessage:new{
                 text = ok and T(_("Saved intervals.csv (%1 rows), samples.csv (%2) and processes.csv (%3) in:\n%4"),
                                 result.intervals, result.samples, result.processes, dir)
@@ -375,6 +378,7 @@ function Advanced:show(dashboard)
             Block.row{ text = _("Charge cycles"), tap = function() self:cycles() end },
             Block.row{ text = _("Background processes"), tap = function() self:processes() end },
             Block.row{ text = _("Save data for a computer"), tap = function() self:export() end },
+            Block.row{ text = _("Save CSV files without book titles"), tap = function() self:export(true) end },
             Block.band(_("Last 7 days")),
         }
         local cells = {}
