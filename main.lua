@@ -154,14 +154,23 @@ function BatteryLog:onInputEvent()
 end
 
 local function countPage(self, page)
-    if recorder and page and page ~= self.last_page then
-        if self.last_page then recorder.page_turns = recorder.page_turns + 1 end
-        self.last_page = page
+    if not page or page == self.last_page then return end
+    if self.last_page then
+        if recorder then recorder.page_turns = recorder.page_turns + 1 end
+        local Pages = package.loaded["bl_page"]
+        if Pages then Pages.bookMoved() end
     end
+    self.last_page = page
 end
 
 function BatteryLog:onPageUpdate(page) countPage(self, page) end
 function BatteryLog:onPosUpdate(pos, page) countPage(self, page or pos) end
+
+-- the book or file browser this object belongs to is closing
+function BatteryLog:onCloseWidget()
+    local Pages = package.loaded["bl_page"]
+    if Pages then Pages.belowClosed() end
+end
 
 -- Event handlers must not return true: other plugins need the events too.
 function BatteryLog:onReaderReady() sample("screen") end

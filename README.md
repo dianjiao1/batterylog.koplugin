@@ -31,6 +31,9 @@ The UI is heavily inspired by [Kobalt](https://github.com/nicoverbruggen/kobalt)
 4. Open **Tools → Battery log → Open Battery log**. To open it from inside a book, assign the **Battery log**
    action to a gesture.
 
+Your other gestures keep working while Battery log is open. A tap goes to a button or chart first; a gesture gets it
+only where there is nothing to tap. If a gesture moves you in the book or closes it, Battery log closes too.
+
 Now read as usual. Expect the first estimates after about a day and the first tips after about a week.
 
 <img src="screenshots/first-day.png" width="260" alt="Just installed: recording since today, nothing measured yet">

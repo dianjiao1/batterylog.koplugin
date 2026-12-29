@@ -688,6 +688,102 @@ test("pages: a second tap on X doesn't reach what is below", function()
     same(#Env.stack, 0)
 end)
 
+-- a stand-in for the open book, with these touch zones: id -> { kind of gesture, handler }
+local function openBook(zones)
+    local ui = { disable_double_tap = false, _ordered_touch_zones = {}, gestures = { gestures = {} }, events = {} }
+    for id, z in pairs(zones) do
+        table.insert(ui._ordered_touch_zones, { def = { id = id }, handler = z[2],
+            gs_range = { match = function(_, ges) return ges.ges == z[1] end } })
+        if id:find("corner") or id:find("edge") then ui.gestures.gestures[id] = {} end
+    end
+    function ui:handleEvent(event) table.insert(self.events, event.handler) end
+    package.loaded["apps/reader/readerui"] = { instance = ui }
+    return ui
+end
+local function closeBook()
+    Env.closeAll()
+    package.loaded["apps/reader/readerui"] = nil
+end
+
+test("gestures: what the page has no use for does what it does outside", function()
+    local did, takes = {}, true
+    local function zone(ges, name) return { ges, function() did[#did + 1] = name return takes end } end
+    openBook{ hold_top_left_corner = zone("hold", "hold"), tap_top_left_corner = zone("tap", "tap"),
+        one_finger_swipe_left_edge_up = zone("swipe", "edge"), multiswipe = zone("multiswipe", "multi"),
+        livelight_pan = zone("pan", "slide"), readermenu_tap = zone("tap", "MENU"), rolling_swipe = zone("swipe", "TURN") }
+    open(badNight())
+    local _text, page = Env.paint()
+    same(page.disable_double_tap, false)
+    for _, ges in ipairs({ "hold", "multiswipe", "pan" }) do same(page:onGesture{ ges = ges, pos = { x = 5, y = 5 } }, true) end
+    same(table.concat(did, " "), "hold multi slide")
+    -- a tap: first what it hits on the page
+    did = {}
+    page:onGesture{ ges = "tap", pos = { x = page.header.w / 2, y = 5 } }
+    same(table.concat(did, " "), "tap")
+    page:onGesture{ ges = "tap", pos = { x = page.header.w - 5, y = page.tabs.y + 5 } }
+    same(table.concat(did, " "), "tap")
+    -- a swipe: first the gestures
+    did = {}
+    open(badNight())
+    _text, page = Env.paint()
+    page:onGesture{ ges = "swipe", direction = "south", pos = { x = 5, y = 500 } }
+    same(table.concat(did, " "), "edge")
+    local pages = #Env.stack
+    takes = false -- nothing set up for it
+    page:onGesture{ ges = "swipe", direction = "south", pos = { x = 5, y = 500 } }
+    same(#Env.stack, pages - 1)
+    closeBook()
+end)
+
+test("gestures: actions reach the book, touches and keys don't", function()
+    local ui = openBook{}
+    open(badNight())
+    local _text, page = Env.paint()
+    local actions = page.active_widgets[1]
+    same(actions:handleEvent{ handler = "onIncreaseFlIntensity" }, true)
+    same(actions:handleEvent{ handler = "onGesture" }, false)
+    same(actions:handleEvent{ handler = "onKeyPress" }, false)
+    same(table.concat(ui.events, " "), "onIncreaseFlIntensity")
+    closeBook()
+end)
+
+test("gestures: one that closes the book or moves in it shows the result", function()
+    local Pages = require("bl_page")
+    openBook{ hold_top_left_corner = { "hold", function() return true end } }
+    open(badNight())
+    local _text, page = Env.paint()
+    Pages.bookMoved() -- by itself, such as a sync
+    same(#Env.stack, 1)
+    page:onGesture{ ges = "hold", pos = { x = 5, y = 5 } }
+    same(#Env.stack, 1)
+    Env.w, Env.h = Env.h, Env.w -- turning the screen moves the book too
+    Pages.bookMoved()
+    Env.w, Env.h = Env.h, Env.w
+    same(#Env.stack, 1)
+    Pages.bookMoved()
+    same(#Env.stack, 0)
+    open(badNight())
+    Pages.belowClosed()
+    same(#Env.stack, 0)
+    Pages.belowClosed()
+    closeBook()
+end)
+
+test("pages: colours are refreshed like a page of a book, as often as KOReader is set to flash", function()
+    open(badNight())
+    local _text, page = Env.paint()
+    page:refresh()
+    same((Env.refresh()), "ui")
+    Env.color = true
+    Env.paint()
+    local mode, region, dither = Env.refresh()
+    same(mode, "partial") same(region, nil) same(dither, true)
+    page:refresh(true)
+    same((Env.refresh()), "ui")
+    Env.color = nil
+    Env.closeAll()
+end)
+
 test("pages: a bad night is on the first page, with its cause behind it", function()
     local store = badNight()
     open(store)

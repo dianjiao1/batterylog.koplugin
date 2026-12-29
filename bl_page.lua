@@ -12,6 +12,7 @@ local InputContainer = require("ui/widget/container/inputcontainer")
 local Text = require("bl_text")
 local TextBoxWidget = require("ui/widget/textboxwidget")
 local UIManager = require("ui/uimanager")
+local logger = require("logger")
 local time = require("ui/time")
 local _ = require("gettext")
 local T = require("ffi/util").template
@@ -620,8 +621,32 @@ local Page = InputContainer:extend{
 }
 
 local shown = {} -- the open pages, the one on top last
+local passed = false -- whether a gesture has gone to the screen below since the first page opened
+
+-- The book, or else the file browser, that the pages are open over.
+local function below()
+    local ReaderUI = package.loaded["apps/reader/readerui"]
+    local FileManager = package.loaded["apps/filemanager/filemanager"]
+    return ReaderUI and ReaderUI.instance or FileManager and FileManager.instance or nil
+end
+
+-- KOReader sends actions, such as a gesture's, to the window on top, and what
+-- that doesn't use to its active_widgets: hand it on from there. Touches and
+-- keys are the page's alone.
+local INPUT = { onGesture = true, onKeyPress = true, onKeyRepeat = true, onKeyRelease = true, onTextInput = true }
+local actions = {
+    handleEvent = function(_self, event)
+        local ui = below()
+        if INPUT[event.handler] or not ui then return false end
+        ui:handleEvent(event)
+        return true -- or the page this one was opened from would hand it on as well
+    end,
+}
 
 function Page:init()
+    local ui = below()
+    if ui then self.disable_double_tap = ui.disable_double_tap end
+    self.active_widgets = { actions }
     self.dimen = Geom:new{ x = 0, y = 0, w = Screen:getWidth(), h = Screen:getHeight() }
     self.page_no = 1
     self:layout()
@@ -799,11 +824,14 @@ function Page:paintTo(bb, x, y)
     self.shown_at = self.shown_at or time.now()
 end
 
--- A page with colour on it needs the full colour refresh, which flashes, to
--- show it properly; everything else, and taps that only move a mark, doesn't.
+-- A page with colour on it is refreshed like a page of a book with a picture:
+-- that brings the colours out, and flashes only as often as KOReader's setting
+-- for full refreshes says. It must not name a region, or KOReader takes it for
+-- a part of the screen, and shows it without its colours if flashing is to be
+-- avoided. Everything else, and taps that only move a mark, needs less.
 function Page:refresh(quick)
     UIManager:setDirty(self, function()
-        if self.colored and not quick then return "full", self.dimen, true end
+        if self.colored and not quick then return "partial", nil, true end
         return "ui", self.dimen
     end)
 end
@@ -839,7 +867,9 @@ function Page:onGoBack()
     if self.def.undo then self.def.undo(self) else self:onClose() end
     return true
 end
+Page.onBack = Page.onGoBack -- the "Back" action of a gesture
 
+-- Returns false where there is nothing to tap.
 function Page:onTapPage(_arg, ges)
     -- the rest of a burst of taps was meant for the page before this one
     if self.closing or not self.shown_at or time.now() - self.shown_at < time.ms(400) then return true end
@@ -853,7 +883,8 @@ function Page:onTapPage(_arg, ges)
             self.closing = true
             UIManager:nextTick(function() self:closeAll() end)
         elseif self.def.menu and x >= self.header.w - 2 * cell then self.def.menu(self)
-        elseif not self.def.tabs and x < cell * 2 then self:onGoBack() end
+        elseif not self.def.tabs and x < cell * 2 then self:onGoBack()
+        else return false end
         return true
     end
     if self.tabs and y >= self.tabs.y then
@@ -870,10 +901,10 @@ function Page:onTapPage(_arg, ges)
     for __, p in ipairs(self.pages[self.page_no]) do
         if p.block.tap and x >= p.x and x < p.x + p.w and y >= p.y and y < p.y + p.h then
             p.block.tap(self, x - p.x, y - p.y, p.w, p.h)
-            break
+            return true
         end
     end
-    return true
+    return false
 end
 
 function Page:onSwipe(_arg, ges)
@@ -883,16 +914,55 @@ function Page:onSwipe(_arg, ges)
     return true
 end
 
+-- Whether a touch zone of the book or file browser belongs to a gesture the
+-- user set up, and not to KOReader's own menus and page turns: those of the
+-- Gestures plugin, and Live Light's slides along the edges.
+local function isGesture(ui, id)
+    local plugin = ui.gestures
+    return id == "multiswipe" or plugin and plugin.gestures and plugin.gestures[id] ~= nil
+        or id:find("livelight_", 1, true) ~= nil
+end
+
+-- KOReader gives gestures only to the window on top. This does with one what the
+-- book or file browser below would have done. Returns whether it did anything.
+function Page:pass(ges)
+    local ui = below()
+    if not ui then return false end
+    -- while touch is turned off, only gestures set to work regardless do
+    local off = InputContainer.onGesture == InputContainer._onGestureFiltered
+    local ok, done = pcall(function()
+        for __, zone in ipairs(ui._ordered_touch_zones or {}) do
+            local id = zone.def.id
+            if isGesture(ui, id) and zone.gs_range:match(ges)
+                and not (off and not ui:isGestureAlwaysActive(id, ges.multiswipe_directions)) then
+                passed = true
+                if zone.handler(ges) then return true end
+            end
+        end
+        return false
+    end)
+    if not ok then logger.warn("batterylog: gesture:", done) end
+    return not ok or done
+end
+
+-- As in a book, a swipe that starts at an edge goes to the gestures first. A tap
+-- goes to what it hits on the page first.
+function Page:onGesture(ges)
+    if self.closing then return true end
+    if ges.ges == "swipe" and self:pass(ges) then return true end
+    if InputContainer.onGesture(self, ges) then return true end
+    return ges.ges ~= "swipe" and self:pass(ges)
+end
+
 -- The page on top gets this first: let what's below turn the screen.
 function Page:onSetRotationMode(mode)
     if mode == nil or mode == Screen:getRotationMode() then return end
-    local ReaderUI = package.loaded["apps/reader/readerui"]
-    local FileManager = package.loaded["apps/filemanager/filemanager"]
-    if ReaderUI and ReaderUI.instance then ReaderUI.instance.view:onSetRotationMode(mode)
-    elseif FileManager and FileManager.instance then FileManager.instance:onSetRotationMode(mode)
-    else Screen:setRotationMode(mode) end
+    local ui = below()
+    if not ui then Screen:setRotationMode(mode)
+    else (ui.view or ui):onSetRotationMode(mode) end
     self:layout()
     UIManager:setDirty(self, "full")
+    return true
 end
 
 function Page:onShow()
@@ -907,7 +977,10 @@ function Page:onCloseWidget()
     for i = #shown, 1, -1 do
         if shown[i] == self then table.remove(shown, i) end
     end
-    if #shown == 0 then Draw.free() end
+    if #shown == 0 then
+        Draw.free()
+        passed = false
+    end
 end
 
 --- Closes this page and those it was opened from.
@@ -915,9 +988,21 @@ function Page:closeAll()
     for i = #shown, 1, -1 do shown[i]:onClose() end
 end
 
+--- The book or file browser below is closing, such as to go home: show what comes instead.
+local function belowClosed()
+    if #shown > 0 then shown[#shown]:closeAll() end
+end
+
+--- The book below went to another page. If a gesture did that, show the book.
+-- (Turning the screen changes the page numbers too.)
+local function bookMoved()
+    local top = shown[#shown]
+    if passed and top and top.dimen.w == Screen:getWidth() then top:closeAll() end
+end
+
 function Page:onClose()
     UIManager:close(self, "ui")
     return true
 end
 
-return { Page = Page, Block = Block }
+return { Page = Page, Block = Block, bookMoved = bookMoved, belowClosed = belowClosed }

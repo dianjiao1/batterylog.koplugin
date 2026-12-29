@@ -112,6 +112,16 @@ that would overlap each other or the line are left out, the oldest first. *Year*
 **No period is longer than a year,** so no page slows down as records pile up. You can still page back to the
 beginning in *Level* and *Days*, and *Charge cycles* and the export include everything.
 
+**Gestures are passed on.** KOReader gives gestures only to the window on top, so the page hands those it doesn't
+use to the book or file browser below (`Page:pass`). It passes them only to the Gestures plugin and Live Light, not
+to KOReader's own page turns and menus. A swipe goes to the gestures first, as in a book, and then turns the page. A
+tap goes to the page first. Actions come back to the page, which hands them on through `active_widgets`. When the
+book moves or closes, the page closes, or you wouldn't see what the gesture did.
+
+**A page with color is refreshed like a book page with a picture** (`partial`, with the dither hint). That brings out
+the colors on a Kobo and flashes only as often as KOReader's setting for full refreshes says. Everything else uses
+`ui`, which doesn't flash.
+
 **SimpleUI needs three things.** Without them, closing Battery log leaves you in the bare library instead of on
 [SimpleUI](https://github.com/doctorhetfield-cmd/simpleui.koplugin)'s home screen:
 

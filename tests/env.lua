@@ -100,6 +100,7 @@ provide("device", { screen = {
 local plain = { new = function(_, t) return t end }
 provide("ui/geometry", plain)
 provide("ui/gesturerange", plain)
+provide("logger", { warn = function(...) error(table.concat({ ... }, " "), 0) end })
 for _, kind in ipairs({ "buttondialog", "confirmbox", "infomessage" }) do
     provide("ui/widget/" .. kind, { new = function(_, t)
         t.kind = kind
@@ -128,6 +129,12 @@ function Container:new(t)
 end
 provide("ui/widget/container/inputcontainer", Container)
 
+-- what a page itself listens to, wherever on it the touch was
+function Container:onGesture(ges)
+    local handler = ({ tap = "onTapPage", swipe = "onSwipe" })[ges.ges]
+    return handler and self[handler](self, nil, ges) or nil
+end
+
 local clock = 0 -- a second later each time, so that no tap comes too soon
 provide("ui/time", { now = function() clock = clock + 1000 return clock end, ms = function(n) return n end })
 provide("ui/uimanager", {
@@ -144,7 +151,7 @@ provide("ui/uimanager", {
         end
         if w.onCloseWidget then w:onCloseWidget() end
     end,
-    setDirty = function() end,
+    setDirty = function(_, _w, mode) Env.refresh = mode end,
     -- at once, unless a test collects them in Env.ticks to run them later
     nextTick = function(_, fn)
         if Env.ticks then table.insert(Env.ticks, fn) else fn() end
@@ -177,7 +184,7 @@ for _, name in ipairs({ "across", "down", "dots", "icon", "invert", "warning", "
 function Draw.fill(_bb, x, y, w, h, style)
     assert(w == w and h == h and x == x, "a bar without a size")
     note("fill", style, x, y)
-    return false
+    return Env.color
 end
 function Draw.text(bb, x, y, text, opts)
     if bb then note("text", assert(text), x, y) end
