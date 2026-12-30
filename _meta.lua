@@ -1,6 +1,6 @@
 local _ = require("gettext")
 return {
     fullname = _("Battery log"),
-    version = "0.6.0",
+    version = "0.7.0",
     description = _([[Shows how long the battery will last and what uses it: light, Wi-Fi, sleep. It records only while the device is already awake.]]),
 }
