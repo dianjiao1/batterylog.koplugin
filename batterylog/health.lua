@@ -121,7 +121,7 @@ end
 
 local function standby()
     local device = require("device")
-    if not device.canStandby or not device:canStandby() then return _("Unsupported") end
+    if not device:canStandby() then return _("Unsupported") end
     local disabled = G_reader_settings:readSetting("plugins_disabled")
     local timeout = G_reader_settings:readSetting("auto_standby_timeout_seconds", -1)
     if (disabled and disabled.autosuspend) or timeout <= 0 then return _("Disabled") end

@@ -89,8 +89,8 @@ function Recorder:sample(reason)
     end
 
     local device, prev = self.env.device, self.prev
-    local standby = device.total_standby_time
-    if device.canStandby and not device:canStandby() then standby = nil end
+    local standby = nil
+    if device:canStandby() then standby = device.total_standby_time end
     local suspend = device.total_suspend_time or 0
     if prev.seen and reason ~= "start" then
         row.page_turns, row.inputs = self.page_turns, self.inputs
@@ -122,7 +122,7 @@ function Recorder:sample(reason)
         -- Normally the first battery reading wins. Only replace a stale
         -- wake reading if the same gauge has supplied a complete update.
         local elapsed = last.pending_gauge and up - last.pending_gauge
-        local settled = elapsed and elapsed >= GAUGE_DELAY and elapsed <= MERGE_WITHIN
+        local settled = elapsed and elapsed >= GAUGE_DELAY and elapsed <= self.store.WAKE_WITHIN
             and row.batt and row.charge_now and row.charge_now > 0 and row.charge_full
             and row.charge_full == last.charge_full and last.charging == 0 and row.charging == 0
         if not settled then

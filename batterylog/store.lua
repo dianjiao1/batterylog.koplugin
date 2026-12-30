@@ -96,6 +96,8 @@ local USE_GAUGE = [[CASE WHEN a.charge_now > 0 THEN COALESCE((
     WHERE first <= a.id ORDER BY first DESC LIMIT 1
 ), 0) ELSE 0 END]]
 
+Store.WAKE_WITHIN = 5 -- seconds after resume in which a reading can stand in for the one at resume
+
 -- On MediaTek Kobos the driver can still report the pre-sleep charge at
 -- resume. Both adjacent intervals must use the same boundary, even when a
 -- query selects just one of them. Look up the same three consecutive samples
@@ -111,7 +113,7 @@ AND settled.mode = 'awake' AND settled.charging = 0
 AND EXISTS (
     SELECT 1 FROM samples r JOIN samples p ON p.id = r.id - 1
     WHERE r.id = settled.id - 1 AND r.reason = 'resume' AND r.mode = 'awake'
-      AND p.mode = 'sleep' AND p.up < r.up AND settled.up - r.up BETWEEN 0 AND 5
+      AND p.mode = 'sleep' AND p.up < r.up AND settled.up - r.up BETWEEN 0 AND ]] .. Store.WAKE_WITHIN .. [[
       AND r.suspend_s >= 60
       AND p.charging = 0 AND r.charging = 0 AND p.batt = r.batt AND r.batt >= settled.batt
       AND abs(p.charge_now - r.charge_now) <= 1000
@@ -122,13 +124,15 @@ AND EXISTS (
 )]]
 
 local function intervalView(delayed_gauge)
-    local start, finish, charge = "a.batt", "b.batt", "a.charge_now - b.charge_now"
+    local start, finish = "a.batt", "b.batt"
+    local charge_start, charge_end = "a.charge_now", "b.charge_now"
     if delayed_gauge then
         -- The short awake interval keeps its time and counters, with zero
         -- drop. The preceding sleep ends at the settled reading.
         start = "CASE WHEN settled.id = b.id THEN b.batt ELSE a.batt END"
         finish = "COALESCE(settled.batt, b.batt)"
-        charge = "CASE WHEN settled.id = b.id THEN 0 ELSE a.charge_now - COALESCE(settled.charge_now, b.charge_now) END"
+        charge_start = "CASE WHEN settled.id = b.id THEN b.charge_now ELSE a.charge_now END"
+        charge_end = "COALESCE(settled.charge_now, b.charge_now)"
     end
     return [[
 CREATE VIEW intervals AS
@@ -145,7 +149,7 @@ SELECT
     ]] .. start .. [[ AS batt_start,
     ]] .. finish .. [[ AS batt_end,
     CASE WHEN ]] .. USE_GAUGE .. [[
-         THEN (]] .. charge .. [[) * 100.0 / a.charge_full
+         THEN (]] .. charge_start .. [[ - ]] .. charge_end .. [[) * 100.0 / a.charge_full
          ELSE ]] .. start .. [[ - ]] .. finish .. [[ END AS drop_pct,
     a.context, a.top, a.doc_type, a.book,
     a.fl_on, a.fl, a.fl_max, a.fl_pct, a.warmth, a.night, a.rotation,

@@ -108,6 +108,7 @@ provide("device", { screen = {
     getRotationMode = function() return 0 end,
 }, isTouchDevice = function() return true end, hasKeys = function() return false end,
     model = "test", isKobo = function() return false end, canUseWAL = function() return false end,
+    canStandby = function() return false end,
     hasFrontlight = function() return true end, hasNaturalLight = function() return false end,
     getPowerDevice = function()
         return { fl_intensity = 12, fl_max = 24, isFrontlightOn = function() return true end,

@@ -291,9 +291,11 @@ end)
 local function newRecorder(store)
     local r = { up = 100, wall = NOW, batt = 80, cpu = 50 }
     r.recorder = Recorder.new{
-        collector = { read = function() return { batt = r.batt, cpu_total = r.cpu, fl_on = 1, fl_pct = 40, wifi = 2 } end,
+        collector = { read = function() return { batt = r.batt, cpu_total = r.cpu, fl_on = 1, fl_pct = 40, wifi = 2,
+                                               charge_now = r.charge_now, charge_full = r.charge_full } end,
                       processes = function() return {} end, processDelta = function() return {} end },
-        store = store, env = { device = { isKobo = function() return true end } },
+        store = store, env = { device = { isKobo = function() return true end,
+                                          canStandby = function() return true end } },
         clock = { up = function() return r.up end, wall = function() return r.wall end },
         to_s = function(t) return t end, screen = function() return { context = r.context or "reader" } end,
         track_processes = function() return true end,
@@ -674,8 +676,12 @@ test("Kobo wake: an early light event cannot hide the settled reading", function
     local store = newStore()
     store.delayed_gauge = true
     local r = newRecorder(store)
+    local read = r.recorder.collector.read
     r.recorder.collector.read = function()
-        return { batt = r.batt, charging = 0, charge_now = r.batt * 10000, charge_full = 1000000 }
+        r.charge_now, r.charge_full = r.batt * 10000, 1000000
+        local row = read()
+        row.charging = 0
+        return row
     end
     r.go(0, "suspend")
     r.recorder.env.device.total_suspend_time = 7180
