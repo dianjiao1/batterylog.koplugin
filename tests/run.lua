@@ -607,7 +607,7 @@ local History = require("batterylog/history")
 test("Kobo wake: old and compressed records move the gauge correction without changing samples", function()
     local old, at, row, path = history()
     at(0, "suspend", { mode = "sleep", batt = 80, charge_full = 2000000, charge_now = 1600000 })
-    at(7200, "resume", { mode = "awake", charge_now = 1599000 })
+    at(7200, "resume", { mode = "awake", charge_now = 1599000, suspend_s = 7180 })
     local cut = row.ts
     at(2, "wifi", { batt = 79, charge_now = 1580000, cpu_s = 1 })
     at(120, "tick", { charge_now = 1579000 })
@@ -633,16 +633,23 @@ test("Kobo wake: old and compressed records move the gauge correction without ch
 end)
 
 test("Kobo wake: signed corrections require an uninterrupted discharge and a prompt reading", function()
-    local function drop(reason, delay, fields)
+    local function drop(reason, delay, fields, resume)
         local store, at = history()
         store.delayed_gauge = true
         at(0, "suspend", { mode = "sleep", batt = 60, charge_full = 1000000, charge_now = 600000 })
-        at(3600, "resume", { mode = "awake" })
+        at(3600, "resume", { mode = "awake", suspend_s = 3580 })
+        for key, value in pairs(resume or {}) do store.samples[2][key] = value end
         store:flush()
         at(delay, reason, fields)
         return store:query("SELECT drop_pct FROM intervals WHERE id=1")[1].drop_pct
     end
     near(drop("screen", 3, { charge_now = 602000 }), -.2)
+    same(drop("screen", 1, { charge_now = 599000, batt = 59 }), 0, "one gauge step")
+    same(drop("screen", 1, { charge_now = 601000 }), 0, "one step upward")
+    same(drop("screen", 1, { charge_now = 595000 }, { suspend_s = 0 }), 0, "no suspend")
+    same(drop("screen", 1, { charge_now = 595000 }, { suspend_s = 12 }), 0, "brief suspend")
+    near(drop("screen", 1, { charge_now = 590000 }, { charge_now = 595000 }), .5, "already updated")
+    same(drop("screen", 1, { charge_now = 595000, batt = 55 }), 0, "untrusted gauge")
     same(drop("wifi", 8, { charge_now = 590000 }), 0)
     same(drop("screen", 2, { charge_now = 590000, charging = 1 }), 0)
     same(drop("charging", 1, { charging = 1, batt = 59 }), 0)
@@ -671,6 +678,7 @@ test("Kobo wake: an early light event cannot hide the settled reading", function
         return { batt = r.batt, charging = 0, charge_now = r.batt * 10000, charge_full = 1000000 }
     end
     r.go(0, "suspend")
+    r.recorder.env.device.total_suspend_time = 7180
     r.go(7200, "resume")
     r.go(.1, "frontlight")
     r.batt = 78

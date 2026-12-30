@@ -93,8 +93,9 @@ The battery lost 16% instead of about 1%. Once you have opened that sleep, the w
 
 **Asleep** lists the past year's sleeps of an hour or more, except while charging. Sort it by date or by how much
 each one cost. Tap **Unusual** or the **More than usual** count to see just the outliers.
-On MediaTek Kobos, the battery gauge may update a few seconds after waking. Battery log uses the first
-eligible reading within five seconds to estimate what sleep cost, including for older records.
+On MediaTek Kobos, the battery gauge may update a few seconds after waking. If the gauge barely moved during
+sleep and jumps by at least 2 mAh within five seconds of waking, Battery log can count the change with
+sleep. This estimate also applies to older records. Smaller changes stay where they were recorded.
 The sleep details show CPU time to help identify busy processes. CPU time cannot tell you the exact battery use of a process.
 
 ### "How much does the light cost? And Wi-Fi?"

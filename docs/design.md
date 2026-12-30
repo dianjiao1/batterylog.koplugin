@@ -63,6 +63,9 @@ light, Wi-Fi or input update within five seconds, the intervals view uses its ch
 sides of the wake boundary. This counts the short wake-up cost with sleep. It preserves the total drop, times
 and activity counters. It requires three consecutive readings off charge, with the same positive capacity,
 positive charge readings and no rise in the whole percentage. The finer charge can move in either direction.
+Only a trusted gauge qualifies. KOReader must report at least a minute in suspend. Through wake, the
+percentage must stay the same and charge must change by at most 1 mAh. After wake, the charge must change
+by at least 2 mAh. A single 1 mAh step also occurs during normal use, so we leave it where it was recorded.
 The same view applies to older records and to a copy opened with compressed records. Stored samples stay intact.
 
 If a light or Wi-Fi event arrives in the first half second, the recorder can take the battery reading from

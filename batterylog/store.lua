@@ -99,7 +99,9 @@ local USE_GAUGE = [[CASE WHEN a.charge_now > 0 THEN COALESCE((
 -- On MediaTek Kobos the driver can still report the pre-sleep charge at
 -- resume. Both adjacent intervals must use the same boundary, even when a
 -- query selects just one of them. Look up the same three consecutive samples
--- from either side. Leave gaps, charger transitions and suspect gauges alone.
+-- from either side. The gauge reports uAh in 1000 uAh steps. A single step
+-- can occur during normal use. Require at least a minute suspended, at most
+-- one step before resume and a larger change afterwards (in either direction).
 local WAKE_JOIN = [[
 LEFT JOIN samples settled ON settled.id = CASE
     WHEN b.reason = 'resume' THEN b.id + 1
@@ -110,9 +112,13 @@ AND EXISTS (
     SELECT 1 FROM samples r JOIN samples p ON p.id = r.id - 1
     WHERE r.id = settled.id - 1 AND r.reason = 'resume' AND r.mode = 'awake'
       AND p.mode = 'sleep' AND p.up < r.up AND settled.up - r.up BETWEEN 0 AND 5
-      AND p.charging = 0 AND r.charging = 0 AND p.batt >= r.batt AND r.batt >= settled.batt
+      AND r.suspend_s >= 60
+      AND p.charging = 0 AND r.charging = 0 AND p.batt = r.batt AND r.batt >= settled.batt
+      AND abs(p.charge_now - r.charge_now) <= 1000
+      AND abs(r.charge_now - settled.charge_now) >= 2000
       AND p.charge_full > 0 AND p.charge_full = r.charge_full AND r.charge_full = settled.charge_full
       AND p.charge_now > 0 AND r.charge_now > 0 AND settled.charge_now > 0
+      AND (]] .. USE_GAUGE .. [[)
 )]]
 
 local function intervalView(delayed_gauge)
