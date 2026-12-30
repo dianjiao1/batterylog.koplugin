@@ -3122,6 +3122,78 @@ test("main: process recording can be enabled from the dashboard", function()
     end)
 end)
 
+test("main: input reuses one deferred check and counts every batch", function()
+    plugin(function(p, _, path)
+        Env.ticks = {}
+        p:onInputEvent()
+        p:onInputEvent()
+        same(#Env.ticks, 1)
+        local check = table.remove(Env.ticks)
+        check()
+        Env.now = Env.now + 119
+        p:onInputEvent()
+        local next_check = table.remove(Env.ticks)
+        same(next_check, check, "new function allocated for another input")
+        next_check()
+        Env.now = Env.now + 1
+        p:onInputEvent()
+        table.remove(Env.ticks)()
+        p:onFlushSettings()
+        local rows = Store.new(path, false):query("SELECT reason, inputs FROM samples ORDER BY id")
+        same(#rows, 2)
+        same(rows[2].reason, "tick")
+        same(rows[2].inputs, 4)
+    end)
+end)
+
+test("main: input checks the resulting screen and the current interval", function()
+    plugin(function(p, _, path)
+        local ui = require("ui/uimanager")
+        local home = { widget = { name = "homescreen" } }
+        Env.ticks = {}
+        Env.now = Env.now + 10
+        p:onInputEvent()
+        table.insert(ui._window_stack, home)
+        table.remove(Env.ticks)()
+        Env.now = Env.now + 10
+        p:onInputEvent()
+        home.widget._parked = true
+        table.remove(Env.ticks)()
+        table.remove(ui._window_stack)
+        Env.now = Env.now + 60
+        p:onInputEvent()
+        Env.saved.batterylog.interval = 60
+        table.remove(Env.ticks)()
+        p:onFlushSettings()
+        local rows = Store.new(path, false):query("SELECT reason, context, inputs FROM samples ORDER BY id")
+        same(#rows, 4)
+        same(rows[2].reason, "screen")
+        same(rows[2].context, "home")
+        same(rows[3].context, rows[1].context)
+        same(rows[4].reason, "tick")
+        for i = 2, 4 do same(rows[i].inputs, 1) end
+    end)
+end)
+
+test("main: input during suspend or disabled recording does not trigger a sample", function()
+    plugin(function(p, _, path)
+        Env.ticks = {}
+        p:onInputEvent()
+        p:onSuspend()
+        Env.now = Env.now + 200
+        table.remove(Env.ticks)()
+        p:onResume()
+        p:onInputEvent()
+        p:setRecording(false)
+        table.remove(Env.ticks)()
+        p:onInputEvent()
+        same(#Env.ticks, 0)
+        local rows = Store.new(path, false):query("SELECT reason FROM samples ORDER BY id")
+        same(#rows, 4)
+        same(rows[4].reason, "off")
+    end)
+end)
+
 test("main: every event makes the sample it should, and leaves the event to others", function()
     plugin(function(p, _items, path)
         for _, event in ipairs({ "onFrontlightStateChanged", "onNetworkConnected", "onNetworkDisconnected", "onReaderReady",

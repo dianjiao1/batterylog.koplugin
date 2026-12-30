@@ -24,7 +24,8 @@ local Store = require("batterylog/store")
 local SETTINGS_KEY = "batterylog"
 
 local function settings()
-    return G_reader_settings:readSetting(SETTINGS_KEY, {})
+    -- Only allocate a default table on first use. Keep reading live preferences.
+    return G_reader_settings:readSetting(SETTINGS_KEY) or G_reader_settings:readSetting(SETTINGS_KEY, {})
 end
 
 local DEFAULTS = { enabled = true, processes = true, interval = 120, record_titles = false }
@@ -135,9 +136,19 @@ function BatteryLog:init()
     if setting("enabled") then self:start() end
 end
 
+local function pollInput(r)
+    r:poll(setting("interval"), (screenContext()))
+end
+
 function BatteryLog:start()
     if not self.hooked then -- once per object, however often recording is toggled
         UIManager.event_hook:registerWidget("InputEvent", self)
+        -- InputEvent precedes dispatch. Reuse one callback per widget so we
+        -- still see screen changes made by the input, even between ticks.
+        self.poll_input = function()
+            self.poll_pending = false
+            record(pollInput)
+        end
         self.hooked = true
     end
     if recorder then
@@ -153,12 +164,8 @@ function BatteryLog:onInputEvent()
     if not recorder then return end
     recorder.inputs = recorder.inputs + 1 -- batches of input, a rough measure of use
     if self.poll_pending then return end
-    -- look after the input has been handled, when the new screen is there
     self.poll_pending = true
-    UIManager:nextTick(function()
-        self.poll_pending = false
-        record(function(r) r:poll(setting("interval"), (screenContext())) end)
-    end)
+    UIManager:nextTick(self.poll_input)
 end
 
 local function countPage(self, page)
