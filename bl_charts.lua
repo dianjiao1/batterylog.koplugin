@@ -304,32 +304,48 @@ function Block.level(c)
     return block
 end
 
---- A line through a rate per period, broken where one is missing: points ({ finish, rate })
-function Block.trend(points)
+--- A line through a value per period, broken where one is missing.
+-- points: { rate, value (text above the point), label or finish (a date) }
+-- c: step (between grid lines), ticks (at least this many), format (of the axis),
+-- selected (the point to mark), on_tap(index, page)
+function Block.trend(points, c)
+    c = c or {}
     local low, high, any = 0, 0, false
     for _, p in ipairs(points) do
         if p.rate then
             low, high, any = math.min(low, p.rate), math.max(high, p.rate), true
         end
     end
-    local step = any and math.max(0.1, math.ceil((high - low) * 2) / 10) or 1
-    if step >= 0.5 then step = math.ceil(step) end
+    local step = c.step
+    if not step then
+        step = any and math.max(0.1, math.ceil((high - low) * 2) / 10) or 1
+        if step >= 0.5 then step = math.ceil(step) end
+    end
     local bottom = math.floor(low / step)
-    local ticks = math.max(5, math.ceil(high / step) - bottom)
+    local ticks = math.max(c.ticks or 5, math.ceil(high / step) - bottom)
+    local format = c.format or (step < 1 and "%.1f%%" or "%.0f%%")
+    local ringed = c.selected or #points
     local graph = { stretch = true, height = function() return px(190) end }
+    if c.on_tap then
+        function graph.tap(page, x, _y, w)
+            local index = 1 + math.floor((x - px(60)) * (#points - 1) / (w - px(102)) + 0.5)
+            c.on_tap(math.max(1, math.min(#points, index)), page)
+        end
+    end
     function graph.paint(bb, x, y, w, h)
         local x0, y0 = x + px(60), y + h - px(44)
         local dx, dy = (w - px(102)) / (#points - 1), (h - px(84)) / ticks
         for i = 0, ticks do
             local yy = y0 - math.floor(i * dy)
             Draw.dots(bb, x0, yy, w - px(82))
-            local label = string.format(step < 1 and "%.1f%%" or "%.0f%%", (bottom + i) * step)
+            local label = string.format(format, (bottom + i) * step)
             Draw.caption(bb, x0 - px(9), yy + px(4), label, { align = "right" })
         end
         local lx, ly
         for i, p in ipairs(points) do
             local xx = x0 + math.floor((i - 1) * dx)
-            Draw.caption(bb, xx, y0 + px(24), Text.shortDate(p.finish), { align = "center", max = math.floor(dx) })
+            if i == c.selected then bb:paintRect(xx - px(15), y0 + px(30), px(30), px(2), Draw.ink) end
+            Draw.caption(bb, xx, y0 + px(24), p.label or Text.shortDate(p.finish), { align = "center", max = math.floor(dx) })
             if p.rate then
                 local yy = y0 - math.floor(dy * (p.rate / step - bottom))
                 if lx then
@@ -340,9 +356,11 @@ function Block.trend(points)
                     end
                 end
                 bb:paintCircle(xx, yy, px(5), Draw.ink)
-                if i == #points then bb:paintCircle(xx, yy, px(3), Draw.paper) end
-                Draw.text(bb, xx, yy - px(14), string.format("%.2f", p.rate),
-                    { align = "center", base = true, face = "small", max = math.floor(dx) })
+                if i == ringed then bb:paintCircle(xx, yy, px(3), Draw.paper) end
+                if p.value then
+                    Draw.text(bb, xx, yy - px(14), p.value,
+                        { align = "center", base = true, face = "small", max = math.floor(dx) })
+                end
                 lx, ly = xx, yy
             else
                 lx = nil -- leave a break for periods with insufficient observations

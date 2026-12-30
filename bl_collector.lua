@@ -62,7 +62,7 @@ local function findBattery()
     return battery_dir
 end
 
-local function readBattery(row, powerd)
+local function readLevel(row, powerd)
     local batt = try(function() return powerd:getCapacityHW() end)
     -- 0 is what a failed read gives, and a flat device runs nothing
     if batt and batt > 0 then row.batt = batt end
@@ -71,6 +71,10 @@ local function readBattery(row, powerd)
     if row.batt == 100 and row.charging == 0 and try(function() return powerd:isCharged() end) then
         row.charging = 1
     end
+end
+
+local function readBattery(row, powerd)
+    readLevel(row, powerd)
     local dir = findBattery()
     if not dir then return end
     -- fuel-gauge readings, finer than whole percent where the kernel has them
@@ -80,6 +84,46 @@ local function readBattery(row, powerd)
     row.voltage_now = readNumber(dir .. "/voltage_now") -- uV
     local temp = readNumber(dir .. "/temp")             -- tenths of a degree
     if temp then row.temp = temp / 10 end
+end
+
+-- Only read these extra attributes on request. This list is also the complete
+-- set of fields allowed in the shareable report.
+local attributes = {
+    "type", "status", "capacity", "charge_now", "charge_full", "charge_full_design",
+    "cycle_count", "battery_cycle", "current_now", "voltage_now", "temp", "health",
+}
+
+function Collector.batteryInfo()
+    local dir = findBattery()
+    local info = { dir = dir, fields = attributes, raw = {}, ts = os.time() }
+    readLevel(info, try(function() return require("device"):getPowerDevice() end))
+    if not dir then return info end
+    for _, key in ipairs(attributes) do
+        local raw = readLine(dir .. "/" .. key)
+        info.raw[key] = raw
+        if key == "type" or key == "status" or key == "health" then
+            info[key] = raw
+        else
+            local n = tonumber(raw)
+            if n and math.abs(n) < math.huge then info[key] = n end
+        end
+    end
+    if info.temp then info.temp = info.temp / 10 end
+    if not info.batt and info.capacity and info.capacity >= 0 and info.capacity <= 100 then
+        info.batt = info.capacity
+    end
+    for _, key in ipairs({ "cycle_count", "battery_cycle" }) do
+        local n = info[key]
+        if n and n >= 0 and n % 1 == 0 then info.cycles = n break end
+    end
+    -- 0 is no estimate; info.raw keeps what the device said
+    for _, key in ipairs({ "charge_full", "charge_full_design" }) do
+        if info[key] and info[key] <= 0 then info[key] = nil end
+    end
+    if info.charge_full and info.charge_full_design then
+        info.retained = 100 * info.charge_full / info.charge_full_design
+    end
+    return info
 end
 
 ------------------------------------------------------------ light and radios

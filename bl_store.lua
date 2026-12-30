@@ -118,7 +118,7 @@ SELECT
     a.wifi, a.bt, a.ssh, a.temp, a.current_now, a.voltage_now,
     a.load1, a.mem_kb, a.governor,
     b.page_turns, b.inputs, b.standby_s, b.suspend_s, b.cpu_s, b.rx_bytes, b.tx_bytes,
-    ]] .. USE_GAUGE .. [[ AS used_gauge
+    ]] .. USE_GAUGE .. [[ AS used_gauge, a.charge_full
 FROM samples a JOIN samples b ON b.id = a.id + 1]]
 
 --- on_damaged(), if given, is called when a damaged file was set aside.

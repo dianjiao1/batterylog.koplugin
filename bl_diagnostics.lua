@@ -72,7 +72,8 @@ local function trendPoints(store, now)
     for i = 1, 6 do
         local finish = now - (6 - i) * PERIOD
         latest = Analysis.total(store, { since = finish - PERIOD, till = finish, filters = Analysis.reading() })
-        points[i] = { finish = finish, rate = latest and latest.solid and latest.rate }
+        local rate = latest and latest.solid and latest.rate
+        points[i] = { finish = finish, rate = rate, value = rate and string.format("%.2f", rate) }
     end
     return { points = points, latest = latest }
 end

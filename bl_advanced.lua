@@ -412,6 +412,9 @@ function Advanced:show(dashboard)
             Block.row{ text = _("Screen in use"), tap = explore("context") },
             Block.row{ text = _("Compare periods"), tap = function() self:compare() end },
             Block.band(_("Battery history")),
+            Block.row{ text = _("Battery health"), tap = function()
+                require("bl_health").show(self.store, self.export_dir)
+            end },
             Block.row{ text = _("Charge cycles"), tap = function() self:cycles() end },
             Block.row{ text = _("Reading drain over time"), tap = function() Diagnostics.trend(self.store) end },
             Block.row{ text = _("Measurements"), tap = function()
