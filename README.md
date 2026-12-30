@@ -1,9 +1,8 @@
 # Battery log
 
-Battery log is a [KOReader](https://github.com/koreader/koreader) plugin that shows what drains your e-reader's
-battery. It records the battery level along with what the device was doing: reading or asleep, light on or off,
-Wi-Fi on or off. From that it works out how long the battery will last, what uses the most, and which nights went
-wrong.
+Battery log is a [KOReader](https://github.com/koreader/koreader) plugin that tracks battery use alongside
+details like frontlight brightness and whether Wi-Fi and Bluetooth are on. I built it mostly for myself
+so I could geek out over how much power each feature uses and compare battery life across my e-readers.
 
 <p>
 <img src="screenshots/home.png" width="260" alt="Overview: 57%, about 17 hours of reading left, a warning about one night, battery used per hour reading and asleep, and the last 24 hours">
@@ -16,11 +15,32 @@ wrong.
 - **It never wakes your device.** It records only while the device is already awake.
 - **Your data stays on the device.** The plugin sends nothing anywhere. It leaves out book titles unless you ask
   for them.
-- **It doesn't guess early.** Until it has enough data, it says so.
-- **It is made for e-ink.** The figures are large, nothing moves, and every page is one or two taps away. It
-  works in black and white; color is a bonus.
+- **Estimates take time.** Early rates are marked as rough. The forecast waits for enough reading data.
+- **It is made for e-ink.** Large figures and patterns work in black and white. Color is optional.
 
 The UI is heavily inspired by [Kobalt](https://github.com/nicoverbruggen/kobalt) (see [Credits](#credits)).
+
+[Compatibility](#compatibility) · [Install](#install) · [Getting started](#getting-started) ·
+[Features](#what-it-can-tell-you) · [Settings](#settings) · [FAQ](#faq) ·
+[Limitations](#what-it-cant-tell-you) · [Report a problem](#something-wrong) · [For developers](#for-developers)
+
+## How does it compare with KOReader’s Battery statistics?
+
+KOReader’s built-in [Battery statistics](https://github.com/koreader/koreader/tree/master/plugins/batterystat.koplugin)
+shows battery use while awake and asleep since the last charge, along with estimates of time remaining.
+Battery log keeps a history across charges. You can see which night was unusual, compare reading with Wi-Fi
+on and off at the same light level, or check whether your drain rate changed after an update.
+
+## Compatibility
+
+You'll need **KOReader v2023.04 or later** and a **touch screen**. I might add more support for physical
+buttons later, but I can't promise it. The interface is in English.
+
+I've tested KOReader v2026.07.1 on a **Kindle Paperwhite** and a **Kobo Libra Colour**. Other devices and
+versions are untested. If a device doesn't report a value such as battery temperature, the plugin leaves it blank.
+
+**Android and PocketBook users** should treat sleep figures with care. Time spent in other apps counts as
+sleep because KOReader can't tell the two apart on those platforms.
 
 ## Install
 
@@ -32,33 +52,6 @@ The UI is heavily inspired by [Kobalt](https://github.com/nicoverbruggen/kobalt)
 4. Open **Tools → Battery log → Open Battery log**, in the library or in a book. For a shortcut, assign the
    **Battery log** action to a gesture.
 
-Swipe left or right to turn pages, and down to go back. Your own gestures keep working while Battery log is open.
-If you tap a button or chart, Battery log uses the tap; anywhere else, your tap gestures work. If a gesture moves
-you in the book or closes it, Battery log closes too.
-
-Open **Overview → ⋯** for battery diagnostics. Jump to the latest sleep of at least an hour, compare
-frontlight or Wi-Fi use while reading, or compare the last seven days with the previous seven.
-**Reading drain over time** shows six 30-day periods at a time. Use the arrows for the previous six. Different reading habits can change these rates,
-so a rise alone does not show battery wear.
-
-**Reading left and measurements** shows the reading time and estimated rate error behind the forecast.
-The other measurements follow the period selected under **Used per hour**. They show how much time was
-recorded, how much preceded recording, how much is missing since then, how many sleeps fell entirely within the period, and how often the plugin
-used the fuel gauge or the battery percentage. Opening a shortcut leaves your saved filters in place.
-
-Now read as usual. Expect the first estimates after about a day and the first tips after about a week.
-
-<img src="screenshots/first-day.png" width="260" alt="Just installed: recording since today, nothing measured yet">
-
-I use it with KOReader v2026.07.1 on a Kindle Paperwhite and a Kobo Libra Colour. I haven't tried other devices or
-versions. If your device doesn't report something, such as battery temperature, the plugin leaves it blank.
-
-- **KOReader:** use v2023.04 or later. Recording doesn't work in some older versions.
-- **Touch screen:** you need one. With keys alone you can't get past the first page.
-- **Language:** English only.
-- **Android and PocketBook:** time you spend in other apps is recorded as sleep, because KOReader can't tell the two
-  apart there. Take the figures for sleep with care.
-
 **To update,** delete the old `batterylog.koplugin` folder, copy in the new one and restart KOReader. You keep
 your records; they are stored elsewhere.
 
@@ -66,35 +59,47 @@ your records; they are stored elsewhere.
 saved for a computer in `koreader/batterylog/`. Delete those too if you don't want them. A few settings stay in
 KOReader's own settings file and do no harm.
 
+## Getting started
+
+Read as usual. You may see a dash under **Reading left** at first. Here's what to expect while Battery log
+collects data off the charger.
+
+| What appears | When |
+|---|---|
+| **Used per hour** | After 10 minutes of the activity shown. Early rates are marked as rough. |
+| **Reading left** | After at least an hour of reading and a clear enough battery drop. This can take a day or more. |
+| **Frontlight and Wi-Fi tips** | After about two hours of comparable reading on each side of a comparison. |
+| **Unusual sleep warnings** | After five sleeps of at least three hours each in the last 60 days, if a recent sleep stands out. |
+
+Swipe left or right to turn pages and down to go back. Your tap gestures still work outside buttons and charts.
+If a gesture moves you in the book or closes it, Battery log closes too.
+
+Open **Overview → ⋯** for shortcuts to the latest sleep of at least an hour, frontlight and Wi-Fi comparisons,
+and the last seven days compared with the previous seven. These shortcuts leave your saved filters in place.
+
 ## What it can tell you
 
 ### "Will it last my trip?"
 
 **Overview** shows how many hours of reading you have left, and how many days at your usual pace, sleep
-included. Below that is what an hour of reading costs, and an hour of sleep. Those two figures appear after ten
-minutes, marked as rough until there is enough data to trust them. They cover the last 30 days; tap **Used per
-hour** to choose 24 hours, 7 days or a year instead.
+included. Below that is what an hour of reading costs, and an hour of sleep. The rates cover the last
+30 days by default. Tap **Used per hour** to choose 24 hours, 7 days or a year. The [forecast uses its own period](#faq).
 
 ### "It lost a lot overnight. Why?"
 
 When a sleep in the past week cost far more than usual, **Overview** says so under the battery level. Tap the
-warning to see that sleep and, if the plugin can tell, the likely cause. Here Wi-Fi stayed busy all night, and
-the battery lost 16% instead of about 1%. Once you have opened that sleep, the warning goes away.
+warning to see that sleep and, if the plugin can tell, the likely cause. In the example at the top, Wi-Fi was unusually busy.
+The battery lost 16% instead of about 1%. Once you have opened that sleep, the warning goes away.
 
 **Asleep** lists the past year's sleeps of an hour or more, except while charging. Sort it by date or by how much
 each one cost. Tap **Unusual** or the **More than usual** count to see just the outliers.
 The sleep details show CPU time to help identify busy processes. CPU time cannot tell you the exact battery use of a process.
 
-<p>
-<img src="screenshots/bad-night.png" width="260" alt="Lost 16% in 8.8 h, usually about 1%. Wi-Fi was busy, the likely cause">
-<img src="screenshots/asleep.png" width="260" alt="Every sleep, with what it lost">
-</p>
-
 ### "How much does the light cost? And Wi-Fi?"
 
-**Causes** says what the light adds, or Wi-Fi, and what you can do about it. The insight uses the last 60 days of reading. The activity and period controls apply to the bars below them, which show the battery used per
-hour at each light level, or with Wi-Fi on and off. A fair comparison changes one thing at a time, so tap a bar to
-split it by the other: the picture on the right compares Wi-Fi on and off at the same light level.
+**Causes** estimates what the light or Wi-Fi adds over the last 60 days of reading. The activity and period
+controls apply to the bars below the tip. Tap a light level to compare Wi-Fi on and off at that brightness.
+In the second chart, Wi-Fi use coincided with a rise from 3.1% to 4.6% per hour.
 
 <p>
 <img src="screenshots/light.png" width="260" alt="Light above 25% adds about 3% an hour. Battery used per hour by light: 2.3% with the light off, 6.2% at 76-100%">
@@ -103,17 +108,17 @@ split it by the other: the picture on the right compares Wi-Fi on and off at the
 
 ### "Where did today's battery go?"
 
-**Days** shows a week at a time and splits each day into use and sleep. Tap a day for its timeline, then tap the chart to highlight a matching event.
-Swipe right for an older week and left for a newer one. You can also tap a week marked with a chevron below the daily chart. The averages a day leave out today and the day recording began, which aren't
-full days. **Level** draws the battery level itself. A line marks the latest reading; tap
-elsewhere on the chart to move it, and the text below gives the time, the level and what the device was doing. It
-also shows when you plugged the device in and unplugged it. **Year** groups charge counts into 30-day periods. The oldest period may be shorter.
+**Days** splits each day into use and sleep. Swipe right for an older week and left for a newer one, or tap
+a week below the chart. Daily averages leave out today and the day recording began.
 
-<p>
-<img src="screenshots/days.png" width="260" alt="Battery used each day, split into in use and asleep">
-<img src="screenshots/day.png" width="260" alt="One day: level chart, state strip and a list of what happened">
-<img src="screenshots/level.png" width="260" alt="Battery level over 24 hours, with a moment marked: 14:36, 65%, asleep">
-</p>
+Tap a day to see its timeline. Tap the chart to highlight the matching event in the list. In this example,
+the reader used 11% during the day and plugged in the charger that evening.
+
+<img src="screenshots/day.png" width="260" alt="One day with 8% used while awake, 3% asleep and an evening charge">
+
+For the recorded level at a particular time, open **Level** and tap the chart. It shows what the device was
+doing and when you plugged it in or unplugged it. **Year** groups charges into 30-day periods.
+The oldest period may be shorter.
 
 ### "How long has this charge lasted?"
 
@@ -133,16 +138,15 @@ costs more, and the page points to that one bad night.
 
 ### "Is my battery wearing out?"
 
-A **Complete** cycle has records from unplugging to plugging in again without gaps. The ongoing cycle is **Current**. A past cycle with missing observations is **Incomplete**. Tap a cycle to see its chart.
+**Advanced → Charge cycles** shows how long each charge lasted and estimates how long a full one would last.
+Tap a cycle for its chart. **Complete** means there are no gaps from unplugging to plugging in again.
+**Incomplete** marks gaps in a past cycle. **Current** is the one in progress.
 
-**Advanced → Charge cycles** shows how long each charge lasted, and how long a full one would have. If the
-numbers fall over the months, your battery may be aging. You may also just be reading more, or with a brighter
-light.
+<img src="screenshots/cycles.png" width="260" alt="Charge history with current, complete and incomplete cycles and full-charge estimates">
 
-<p>
-<img src="screenshots/cycles.png" width="260" alt="Charge cycles, each with how long a full charge would last">
-<img src="screenshots/level-30-days.png" width="260" alt="Battery level over 30 days, with the times of each charge">
-</p>
+To compare battery use per hour of reading, open **Overview → ⋯ → Reading drain over time**. Each point covers
+30 days. Use the arrows to see six earlier periods. A brighter light or a change in reading habits can also
+raise the rate, so a rise alone doesn't show battery wear.
 
 ### "I have my own question"
 
@@ -174,44 +178,44 @@ Open **Battery log → Advanced → Settings**:
 | Book titles | off | Lets you compare books in Explore. Turning it off keeps the titles already recorded |
 | Remove recorded book titles | | Clears the titles in the log. Damaged copies and exports stay unchanged |
 
-**Tools → Battery log** has only what must work when the pages can't open: **Keep recording** and
-**Delete all recorded data**. The second asks first. You can't undo it.
+You can also pause recording or **Delete all recorded data** from **Tools → Battery log**, even if the
+dashboard won't open. Deletion asks for confirmation and can't be undone. Existing CSV exports stay on disk.
 
-### Managing records
+Under **Advanced → Records**, check storage use, compress older records or delete a date range.
+Compressed records stay in the database but are hidden from ordinary charts and exports. Nothing is
+compressed or deleted automatically. See [Managing records](docs/records.md) for archive access, full
+exports and backups before downgrading.
 
-**Advanced → Records** shows how many records you have, how much space they take and which dates are compressed.
-Nothing is compressed or deleted automatically.
+## FAQ
 
-- **Compress records** keeps every reading in the database but hides the selected records from charts, statistics
-  and CSV exports.
-- **Delete records** permanently removes the selected records, even if compressed. It leaves existing CSV files
-  alone. To save a full copy first, use **Open with compressed records** if you have any.
-- **Open with compressed records** opens a temporary copy of the full history, marked *Archive*. Choose
-  **Advanced → Save CSV files** during this visit to include compressed records. To go back, choose
-  **Records → Return to the ordinary view** or close Battery log. The copy takes time and temporary storage to
-  build. New readings appear next time.
+### Why is the forecast missing or different from what I expected?
 
-Compressing or deleting doesn't make the database file smaller. The space is reused for new records.
+The forecast needs a measurable drop during reading. A short session can show no change.
+It uses the last 14 days of reading, or up to 60 days if there's too little data. Changing **Used per hour** doesn't change the forecast.
 
-To choose the records, select an age, such as **90 days**, or two days in the calendar. The days can be in
-different months, in either order, and both are included. For a single day, select it once. Select the month's name
-to jump to another month or year. You see how many records that is before you confirm.
+Open **Overview → ⋯ → Reading left and measurements** to check the reading time and estimated error (±)
+behind the forecast. The rest of the page follows **Used per hour**. It shows gaps in recording and how
+often the plugin used the fuel gauge or the battery percentage.
 
-The plugin uses the device's local calendar and the time a reading was taken. Process readings use their end
-time. A gap in the readings breaks a charge cycle.
+<img src="screenshots/measurements.png" width="260" alt="A 14-day forecast alongside 30 days of observations, recording gaps and battery data sources">
 
-Removing titles and deleting all data also apply to compressed records. Earlier versions cannot read compressed
-records. Keep a backup before downgrading.
+### Why do the light or Wi-Fi bars differ from the tip?
 
-## Does it drain the battery itself?
+The tip compares similar reading conditions over 60 days. The bars average everything that matches your
+chosen activity and period. For example, if you usually turn Wi-Fi on with a brighter light, the Wi-Fi bar
+can reflect both. Tap it to compare light levels.
 
-It should use far less than reading does, but I haven't measured it on a device yet.
+### Does recording drain the battery?
 
-It takes a reading when something changes: the device sleeps or wakes, you open a book, plug in the charger, or
-change the light or Wi-Fi. It also takes one when you touch the screen or press a button, if the last is more
-than 2 minutes old. While the device sleeps, the plugin does nothing.
+I haven't measured the overhead on a device yet. Battery log never wakes the device. It records changes
+such as opening a book, plugging in the charger, adjusting the light, going to sleep or waking up.
+By default, a tap or button press also triggers a reading if the last one was over two minutes ago.
+While the device sleeps, the plugin does nothing.
 
-The records grow by roughly 5 to 15 MB a year, depending on how much you read.
+### How much space does it use?
+
+Allow roughly 5 to 15 MB a year, depending on how much you read. Compressing or deleting records lets
+the database reuse space without shrinking the file.
 
 ## What it can't tell you
 
@@ -219,7 +223,7 @@ The records grow by roughly 5 to 15 MB a year, depending on how much you read.
 - **How much battery one process used.** It knows how long each process kept the processor busy, and infers the
   likely cause from that.
 - **Much about short stretches.** Many devices report the battery in whole percents, so a few minutes of reading
-  may show no change at all. The Advanced pages give the margin of error as ±.
+  may show no change at all. Advanced pages show the estimated error as ±.
 - **Whether Bluetooth was on,** on some devices. Explore then says *Bluetooth not known*.
 
 Averages leave out time spent charging, time when recording was off, and time around a crash.
