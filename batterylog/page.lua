@@ -5,25 +5,25 @@
 -- not blank space.
 
 local Device = require("device")
-local Draw = require("bl_draw")
+local Draw = require("batterylog/draw")
 local Geom = require("ui/geometry")
 local GestureRange = require("ui/gesturerange")
 local ConfirmBox = require("ui/widget/confirmbox")
 local InfoMessage = require("ui/widget/infomessage")
 local InputContainer = require("ui/widget/container/inputcontainer")
-local Text = require("bl_text")
+local Text = require("batterylog/text")
 local UIManager = require("ui/uimanager")
 local logger = require("logger")
 local time = require("ui/time")
-local _ = require("bl_gettext")
+local _ = require("batterylog/gettext")
 local T = require("ffi/util").template
 local Screen = Device.screen
 local px, mm = Draw.px, Draw.mm
-local Cells = require("bl_cells")
+local Cells = require("batterylog/cells")
 local PAD, each = Cells.PAD, Cells.each
 local Block = {}
-for name, widget in pairs(require("bl_widgets")) do Block[name] = widget end
-for name, chart in pairs(require("bl_charts")) do Block[name] = chart end
+for name, widget in pairs(require("batterylog/widgets")) do Block[name] = widget end
+for name, chart in pairs(require("batterylog/charts")) do Block[name] = chart end
 
 local function say(text) UIManager:show(InfoMessage:new{ text = text }) end
 

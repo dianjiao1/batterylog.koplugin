@@ -232,7 +232,7 @@ function Draw.caption(bb, x, y, text, opts)
     if bb then note("text", assert(text), x, y) end
     return math.min(#text * 13, opts and opts.max or math.huge)
 end
-package.preload["bl_draw"] = function() return Draw end
+package.preload["batterylog/draw"] = function() return Draw end
 local canvas = setmetatable({}, { __index = function() return function() end end })
 
 --- Paints the page on top; returns all its text, a line for each piece.

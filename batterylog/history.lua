@@ -1,6 +1,6 @@
 -- The live log can have gaps. Archive blocks preserve original IDs so a
 -- temporary combined view can recover the intervals on either side.
-local Store = require("bl_store")
+local Store = require("batterylog/store")
 local History = {}
 local BLOCK = 128
 -- the column with the time a row was taken
@@ -13,7 +13,7 @@ local function save(c, kind, rows, id)
         lo, hi = math.min(lo, r[stamp]), math.max(hi, r[stamp])
     end
     c:exec(string.format("INSERT OR REPLACE INTO archive (id, kind, lo, hi, n, payload) VALUES (%s,'%s',%d,%d,%d,X'%s')",
-        id or "NULL", kind, lo, hi, #rows, require("bl_codec").pack(rows, Store.columns[kind])))
+        id or "NULL", kind, lo, hi, #rows, require("batterylog/codec").pack(rows, Store.columns[kind])))
 end
 
 -- Read one block at a time, including when rewriting compressed titles.
@@ -25,7 +25,7 @@ local function blocks(c, kind, condition, fn)
             kind, cursor, condition))[1]
         if not block then break end
         cursor = block.id
-        fn(block.id, require("bl_codec").unpack(block.data, Store.columns[kind]))
+        fn(block.id, require("batterylog/codec").unpack(block.data, Store.columns[kind]))
     end
 end
 

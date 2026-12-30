@@ -107,7 +107,7 @@ The `used_gauge` column identifies the source of each measured drop. Coverage co
 seconds once and includes charging. The two drain source totals exclude charging.
 
 **The file says which version its tables have** (`PRAGMA user_version`, now 4). To change a table, raise `VERSION`
-in `bl_store.lua` and bring older files up to date in `Store:prepare`. The view needs no version: the plugin
+in `batterylog/store.lua` and bring older files up to date in `Store:prepare`. The view needs no version: the plugin
 replaces it whenever its text has changed.
 
 ### History and retention
@@ -115,7 +115,7 @@ replaces it whenever its text has changed.
 Version 4 added the `archive` table. No version so far has changed the recorded rows, so opening any older file
 takes the same single step: keep the samples and process readings, and rebuild the cycles and stretches from them.
 
-`bl_history.lua` handles date selection, compression, deletion and opening the combined history. The normal
+`batterylog/history.lua` handles date selection, compression, deletion and opening the combined history. The normal
 dashboard and export only read active data. No timer or recording event starts maintenance. A manual selection
 runs from local midnight on the first day up to midnight after the last day. Samples use their timestamp and
 process readings use their end time. Timestamps determine membership even when the clock moved backwards.
@@ -138,7 +138,7 @@ temporary space proportional to the full history. The recorder keeps writing to 
 renames it to `batterylog.sqlite3.damaged`, starts a new one, and tells you when you next open Battery log.
 *Delete all recorded data* deletes both.
 
-**An error after a tap is caught** (`guard` in `bl_page.lua`). KOReader doesn't catch those itself and would stop.
+**An error after a tap is caught** (`guard` in `batterylog/page.lua`). KOReader doesn't catch those itself and would stop.
 You see a message, and the page stays as it was.
 
 ## The pages
@@ -224,7 +224,7 @@ The plugin keeps the records themselves in `koreader/settings/batterylog.sqlite3
 
 ## Language
 
-The plugin is in English only. `bl_gettext.lua` stands in for KOReader's gettext, which would translate the few
+The plugin is in English only. `batterylog/gettext.lua` stands in for KOReader's gettext, which would translate the few
 words KOReader happens to use too and mix two languages on a page. The text is still marked with `_()`.
 
 ## Tests
@@ -233,9 +233,9 @@ words KOReader happens to use too and mix two languages on a page. The text is s
 records are invented to cause trouble: clocks that jump, crashes, time zones, a database from an older version, four
 years of use.
 
-The tests can't show you how a page looks, and they skip `bl_draw.lua` (drawing).
+The tests can't show you how a page looks, and they skip `batterylog/draw.lua` (drawing).
 
 For a visual regression check, run `KO_DIR=/path/to/koreader/emulator python3 tools/check-screenshots.py 1071dca`.
 The emulator directory must contain `luajit` and `reader.lua`. The script compares synthetic Days and Level
 widgets at two screen sizes against that Git revision. Use another revision to change the baseline.
-The fixtures exercise `bl_widgets.lua`, `bl_charts.lua`, `bl_draw.lua` and the page layout in `bl_page.lua`.
+The fixtures exercise `batterylog/widgets.lua`, `batterylog/charts.lua`, `batterylog/draw.lua` and the page layout in `batterylog/page.lua`.

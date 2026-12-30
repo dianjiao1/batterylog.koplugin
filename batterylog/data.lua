@@ -1,12 +1,12 @@
 -- The Settings and Records pages, and choosing which records to compress or
 -- delete. What also has to work without the pages is in main.lua's menu.
 
-local Dashboard = require("bl_dashboard")
-local History = require("bl_history")
-local Pages = require("bl_page")
+local Dashboard = require("batterylog/dashboard")
+local History = require("batterylog/history")
+local Pages = require("batterylog/page")
 local Screen = require("device").screen
-local Text = require("bl_text")
-local _ = require("bl_gettext")
+local Text = require("batterylog/text")
+local _ = require("batterylog/gettext")
 local T = require("ffi/util").template
 local Block, ask, say = Pages.Block, Pages.ask, Pages.say
 

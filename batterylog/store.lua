@@ -302,7 +302,7 @@ function Store:query(sql)
     return rows
 end
 
---- For a snapshot (bl_history.lua) to replace: this store keeps nothing open.
+--- For a snapshot (batterylog/history.lua) to replace: this store keeps nothing open.
 function Store:close() end
 
 function Store:clear()
@@ -316,7 +316,7 @@ end
 
 function Store:removeTitles()
     self:write(function(conn)
-        require("bl_history").removeTitles(conn)
+        require("batterylog/history").removeTitles(conn)
         conn:exec("UPDATE samples SET book = NULL WHERE book IS NOT NULL")
     end)
     for _, row in ipairs(self.samples) do row.book = nil end

@@ -16,7 +16,7 @@ local lfs = require("libs/libkoreader-lfs")
 local util = require("util")
 local Screen = Device.screen
 
-local DIR = debug.getinfo(1, "S").source:match("^@(.*/)") or "./" -- this plugin's folder
+local DIR = debug.getinfo(1, "S").source:match("^@(.*/)batterylog/draw%.lua$") or "./"
 
 -- KOReader up to v2026.07 looks for every font inside its own fonts folder, even
 -- one given as a path, so the way here starts from there. Newer versions also

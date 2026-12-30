@@ -1,7 +1,7 @@
 -- Loaded as a KOReader startup patch by check-screenshots.py.
 local ok, err = xpcall(function()
     package.path = os.getenv("BL_SOURCE") .. "/?.lua;" .. package.path
-    local UI = require("bl_page")
+    local UI = require(os.getenv("BL_PAGE_MODULE") or "batterylog/page")
     local B = UI.Block
     local screen = require("device").screen
     local function render(name, blocks)

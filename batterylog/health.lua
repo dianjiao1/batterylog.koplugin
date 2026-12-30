@@ -1,10 +1,10 @@
 -- Battery controller readings. Only full capacity is tracked over time.
-local Page = require("bl_page")
+local Page = require("batterylog/page")
 local Block, say = Page.Block, Page.say
-local Collector = require("bl_collector")
-local open = require("bl_dashboard").open
-local Text = require("bl_text")
-local _ = require("bl_gettext")
+local Collector = require("batterylog/collector")
+local open = require("batterylog/dashboard").open
+local Text = require("batterylog/text")
+local _ = require("batterylog/gettext")
 local T = require("ffi/util").template
 
 local Health = {}

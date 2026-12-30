@@ -1,9 +1,9 @@
 -- Shortcuts from Overview. Only load the longer histories on request.
-local Analysis = require("bl_analysis")
-local Block = require("bl_page").Block
-local Dashboard = require("bl_dashboard")
-local Text = require("bl_text")
-local _ = require("bl_gettext")
+local Analysis = require("batterylog/analysis")
+local Block = require("batterylog/page").Block
+local Dashboard = require("batterylog/dashboard")
+local Text = require("batterylog/text")
+local _ = require("batterylog/gettext")
 local T = require("ffi/util").template
 
 local Diagnostics = {}
@@ -131,7 +131,7 @@ function Diagnostics.menu(dashboard, a, days, reading)
         { text = _("Wi-Fi while reading"), tap = function() dashboard:costPage("wifi", nil, { all_use = false }) end },
         { text = _("Reading drain over time"), tap = function() Diagnostics.trend(dashboard.store) end },
         { text = _("Last 7 days vs previous 7"), tap = function()
-            require("bl_advanced"):compare(dashboard.store)
+            require("batterylog/advanced"):compare(dashboard.store)
         end },
     })
 end

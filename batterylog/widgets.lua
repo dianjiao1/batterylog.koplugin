@@ -1,8 +1,8 @@
-local Draw = require("bl_draw")
-local Cells = require("bl_cells")
+local Draw = require("batterylog/draw")
+local Cells = require("batterylog/cells")
 local PAD, each, tapCell = Cells.PAD, Cells.each, Cells.tapCell
 local px, mm = Draw.px, Draw.mm
-local _ = require("bl_gettext")
+local _ = require("batterylog/gettext")
 local TextBoxWidget = require("ui/widget/textboxwidget")
 
 -- A block has height(width) and paint(bb, x, y, w, h, page), and may have

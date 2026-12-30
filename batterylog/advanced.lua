@@ -1,15 +1,15 @@
 -- The Advanced pages: free grouping of everything recorded, comparisons,
 -- charge cycles, processes and the export. Numbers are given with their error.
 
-local Analysis = require("bl_analysis")
-local Diagnostics = require("bl_diagnostics")
-local Dashboard = require("bl_dashboard")
+local Analysis = require("batterylog/analysis")
+local Diagnostics = require("batterylog/diagnostics")
+local Dashboard = require("batterylog/dashboard")
 local InfoMessage = require("ui/widget/infomessage")
-local Pages = require("bl_page")
-local Text = require("bl_text")
+local Pages = require("batterylog/page")
+local Text = require("batterylog/text")
 local UIManager = require("ui/uimanager")
 local lfs = require("libs/libkoreader-lfs")
-local _ = require("bl_gettext")
+local _ = require("batterylog/gettext")
 local T = require("ffi/util").template
 local Block, open, choose = Pages.Block, Dashboard.open, Dashboard.choose
 
@@ -413,7 +413,7 @@ function Advanced:show(dashboard)
             Block.row{ text = _("Compare periods"), tap = function() self:compare() end },
             Block.band(_("Battery history")),
             Block.row{ text = _("Battery health"), tap = function()
-                require("bl_health").show(self.store, self.export_dir)
+                require("batterylog/health").show(self.store, self.export_dir)
             end },
             Block.row{ text = _("Charge cycles"), tap = function() self:cycles() end },
             Block.row{ text = _("Reading drain over time"), tap = function() Diagnostics.trend(self.store) end },
@@ -424,9 +424,9 @@ function Advanced:show(dashboard)
             end },
             Block.band(_("System")),
             Block.row{ text = _("Background processes"), tap = function() self:processes() end },
-            Block.row{ text = _("Settings"), tap = function() require("bl_data").settings(dashboard) end },
+            Block.row{ text = _("Settings"), tap = function() require("batterylog/data").settings(dashboard) end },
             Block.band(_("Data")),
-            Block.row{ text = _("Records"), tap = function() require("bl_data").records(dashboard) end },
+            Block.row{ text = _("Records"), tap = function() require("batterylog/data").records(dashboard) end },
             Block.row{ text = _("Save CSV files"), tap = function() self:export() end },
         }
         return { title = _("Advanced"), blocks = blocks }

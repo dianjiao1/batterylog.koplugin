@@ -1,15 +1,15 @@
 -- What Battery log shows: a first page with the answers, and a page behind each
--- of them. The precise tools are in bl_advanced.lua.
+-- of them. The precise tools are in batterylog/advanced.lua.
 
-local Analysis = require("bl_analysis")
+local Analysis = require("batterylog/analysis")
 local ButtonDialog = require("ui/widget/buttondialog")
-local Draw = require("bl_draw")
+local Draw = require("batterylog/draw")
 local InfoMessage = require("ui/widget/infomessage")
 local Screen = require("device").screen
-local Pages = require("bl_page")
-local Text = require("bl_text")
+local Pages = require("batterylog/page")
+local Text = require("batterylog/text")
 local UIManager = require("ui/uimanager")
-local _ = require("bl_gettext")
+local _ = require("batterylog/gettext")
 local T = require("ffi/util").template
 local Block, Page = Pages.Block, Pages.Page
 
@@ -123,7 +123,7 @@ function Dashboard:goTo(key)
     elseif key == "days" then self:daysPage()
     elseif key == "sleeps" then self:sleepsPage()
     elseif key == "causes" then self:costPage(self.prefs.cause or "brightness")
-    else require("bl_advanced"):show(self) end
+    else require("batterylog/advanced"):show(self) end
 end
 
 --- Drops what was worked out once for this visit: the records have changed.
@@ -958,7 +958,7 @@ function Dashboard:overviewPage()
         local side = isWide() and chart or nil
         if not side then add(blocks, unpack(chart)) end
         return { title = _("Battery log"), blocks = blocks, side = side, fit = true,
-                 menu = function() require("bl_diagnostics").menu(self, a, period, rates.reading) end }
+                 menu = function() require("batterylog/diagnostics").menu(self, a, period, rates.reading) end }
     end)
 end
 

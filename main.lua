@@ -14,12 +14,12 @@ local WidgetContainer = require("ui/widget/container/widgetcontainer")
 local logger = require("logger")
 local time = require("ui/time")
 local util = require("util")
-local _ = require("bl_gettext")
+local _ = require("batterylog/gettext")
 local T = require("ffi/util").template
 
-local Collector = require("bl_collector")
-local Recorder = require("bl_recorder")
-local Store = require("bl_store")
+local Collector = require("batterylog/collector")
+local Recorder = require("batterylog/recorder")
+local Store = require("batterylog/store")
 
 local SETTINGS_KEY = "batterylog"
 
@@ -165,7 +165,7 @@ local function countPage(self, page)
     if not page or page == self.last_page then return end
     if self.last_page then
         if recorder then recorder.page_turns = recorder.page_turns + 1 end
-        local Pages = package.loaded["bl_page"]
+        local Pages = package.loaded["batterylog/page"]
         if Pages then Pages.bookMoved() end
     end
     self.last_page = page
@@ -176,7 +176,7 @@ function BatteryLog:onPosUpdate(pos, page) countPage(self, page or pos) end
 
 -- the book or file browser this object belongs to is closing
 function BatteryLog:onCloseWidget()
-    local Pages = package.loaded["bl_page"]
+    local Pages = package.loaded["batterylog/page"]
     if Pages then Pages.belowClosed() end
 end
 
@@ -222,11 +222,11 @@ end
 
 local showLog
 function showLog(self, archived)
-    local Dashboard = require("bl_dashboard")
-    require("bl_page").guard(function()
+    local Dashboard = require("batterylog/dashboard")
+    require("batterylog/page").guard(function()
         if setting("enabled") then sample("tick") end
         local db = getStore()
-        if archived then db = require("bl_history").withArchive(db) end
+        if archived then db = require("batterylog/history").withArchive(db) end
         local ok, err = pcall(Dashboard.show, Dashboard, {
             store = db,
             prefs = settings(),
@@ -247,7 +247,7 @@ function showLog(self, archived)
         end
         if settings().damaged then
             settings().damaged = nil
-            require("bl_page").say(_("The file with your records was damaged, so Battery log has started a new one.\n\n"
+            require("batterylog/page").say(_("The file with your records was damaged, so Battery log has started a new one.\n\n"
                 .. "The old one is kept in koreader/settings, as batterylog.sqlite3.damaged."))
         end
     end)
@@ -280,7 +280,7 @@ end
 
 --- Asks first, then calls done.
 function BatteryLog:stopRecording(done)
-    require("bl_page").ask(_("Stop recording? What the battery does from now on will be missing from Battery log. "
+    require("batterylog/page").ask(_("Stop recording? What the battery does from now on will be missing from Battery log. "
         .. "What is already recorded stays."), _("Stop recording"), function()
             self:setRecording(false)
             done()
@@ -288,7 +288,7 @@ function BatteryLog:stopRecording(done)
 end
 
 -- Only what has to work when Battery log can't be opened. The rest is on its
--- own Settings and Records pages (bl_data.lua).
+-- own Settings and Records pages (batterylog/data.lua).
 function BatteryLog:addToMainMenu(menu_items)
     menu_items.batterylog = {
         text = _("Battery log"),
@@ -311,11 +311,11 @@ function BatteryLog:addToMainMenu(menu_items)
                 text = _("Delete all recorded data"),
                 keep_menu_open = true,
                 callback = function()
-                    local Pages = require("bl_page")
+                    local Pages = require("batterylog/page")
                     -- deleting is also the way out when the records can't be read
                     local ok, first = pcall(function()
-                        if require("bl_history").hasArchive(getStore()) then return false end
-                        return require("bl_analysis").firstTime(getStore())
+                        if require("batterylog/history").hasArchive(getStore()) then return false end
+                        return require("batterylog/analysis").firstTime(getStore())
                     end)
                     if ok and first == nil and not getStore():hasDamaged() then
                         Pages.say(_("Nothing has been recorded yet."))
@@ -323,7 +323,7 @@ function BatteryLog:addToMainMenu(menu_items)
                     end
                     Pages.ask((ok and first and T(_("Delete everything recorded since %1? This can't be undone.\n\n"
                         .. "To keep a copy, first choose Save CSV files on Battery log's Advanced page."),
-                        require("bl_text").fullDate(first))
+                        require("batterylog/text").fullDate(first))
                         or _("Delete everything recorded? This can't be undone."))
                         .. "\n\n" .. _("This includes compressed records. Exported files will not be deleted."),
                         _("Delete all records"), function()

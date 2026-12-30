@@ -5,9 +5,9 @@
 local HERE = arg[0]:match("^(.*/)") or "./"
 package.path = HERE .. "?.lua;" .. HERE .. "../?.lua;" .. package.path
 local Env = require("env")
-local Analysis, Collector = require("bl_analysis"), require("bl_collector")
-local Dashboard, Advanced, Data = require("bl_dashboard"), require("bl_advanced"), require("bl_data")
-local Recorder, Store, Text = require("bl_recorder"), require("bl_store"), require("bl_text")
+local Analysis, Collector = require("batterylog/analysis"), require("batterylog/collector")
+local Dashboard, Advanced, Data = require("batterylog/dashboard"), require("batterylog/advanced"), require("batterylog/data")
+local Recorder, Store, Text = require("batterylog/recorder"), require("batterylog/store"), require("batterylog/text")
 
 local logger = require("logger")
 local warn = logger.warn -- fails the test, unless it expects one
@@ -157,9 +157,9 @@ local function allPages(store, prefs)
     page("one day", function() Dashboard:dayPage(Text.dayStart(Env.now, -30)) end)
     page("wi-fi", function() Dashboard:costPage("wifi") end)
     page("explore by hour", function() Advanced:explore{ by1 = "hour", days = 30, filters = {} } end)
-    page("health", function() require("bl_health").show(store) end)
-    page("trend", function() require("bl_diagnostics").trend(store) end)
-    page("measurements", function() require("bl_diagnostics").measurements(store, Dashboard:answers(), 30) end)
+    page("health", function() require("batterylog/health").show(store) end)
+    page("trend", function() require("batterylog/diagnostics").trend(store) end)
+    page("measurements", function() require("batterylog/diagnostics").measurements(store, Dashboard:answers(), 30) end)
     page("compare", function() Advanced:compare() end)
     page("cycles", function() Advanced:cycles() end)
     page("processes", function() Advanced:processes() end)
@@ -207,7 +207,7 @@ test("collector: battery, processor time and processes from the system's files",
         same(info.cycles, 238)
         same(info.retained, 90)
         same(info.temp, 25.3)
-        local health = require("bl_health")
+        local health = require("batterylog/health")
         inFolder(function(dir)
             local store, at = history(NOW - 60)
             at(0, "start", { charge_full = 1530000 })
@@ -601,7 +601,7 @@ test("store: deleted while KOReader runs, the file is made again", function()
     same(#store:query("SELECT id FROM samples"), 1)
 end)
 
-local History = require("bl_history")
+local History = require("batterylog/history")
 
 test("history: compression preserves full CSV, cycle and page data through a restart", function()
     local store = manyDays(20)
@@ -1526,7 +1526,7 @@ test("gestures: actions reach the book, touches and keys don't", function()
 end)
 
 test("gestures: one that closes the book or moves in it shows the result", function()
-    local Pages = require("bl_page")
+    local Pages = require("batterylog/page")
     openBook{ hold_top_left_corner = { "hold", function() return true end } }
     open(badNight())
     local _text, page = Env.paint()
@@ -1757,7 +1757,7 @@ test("health: monthly medians ignore missing values and leave gaps", function()
     at(60, "tick", { charge_full = 0 })
     at(Text.monthStart(NOW, -3) - start - 120, "tick", { charge_full = 1490000 })
     at(60, "tick")
-    local health = require("bl_health")
+    local health = require("batterylog/health")
     local points = health.months(store, NOW)
     same(points[1].mah, 1550)
     same(points[2].mah, nil)
@@ -1773,7 +1773,7 @@ end)
 
 test("diagnostics: first use keeps the trend axes and explains missing measurements", function()
     local store = newStore()
-    local diagnostics = require("bl_diagnostics")
+    local diagnostics = require("batterylog/diagnostics")
     diagnostics.trend(store)
     local text = Env.paint()
     has(text, "No data yet")
@@ -1793,7 +1793,7 @@ end)
 
 test("diagnostics: trend shows measured rates and the latest observed hours", function()
     local store = manyDays(180)
-    require("bl_diagnostics").trend(store)
+    require("batterylog/diagnostics").trend(store)
     local text = Env.paint()
     has(text, "Reading time")
     same(text:find("No data yet", 1, true), nil)
@@ -1806,7 +1806,7 @@ test("diagnostics: trend shows measured rates and the latest observed hours", fu
 end)
 
 test("diagnostics: trend can page to the older six periods and back", function()
-    local page = require("bl_diagnostics").trend(manyDays(300))
+    local page = require("batterylog/diagnostics").trend(manyDays(300))
     same(page.def.forward, nil)
     page.def.back(page)
     has(Env.paint(), Text.shortDate(NOW - 330 * DAY))
@@ -1826,7 +1826,7 @@ test("diagnostics: distinguish gaps from time before recording and show drain so
     same(c.before, 20 * DAY)
     same(c.gaps, DAY)
     same(c.known, 9 * DAY)
-    require("bl_diagnostics").measurements(store, { now = NOW, reading_days = 14 }, 30)
+    require("batterylog/diagnostics").measurements(store, { now = NOW, reading_days = 14 }, 30)
     local text = Env.paint()
     has(text, "Gaps after recording began")
     has(text, "Before recording began")
@@ -2134,7 +2134,7 @@ test("pages: a charge after months in a dock, or of over a year, still gives a c
     at(DAY, "tick", { batt = 90 })
     open(store, { level_days = "charge" })
     local from, to
-    local Block = require("bl_page").Block
+    local Block = require("batterylog/page").Block
     local level = Block.level
     Block.level = function(c) from, to = c.from, c.to return level(c) end
     local ok, err = pcall(function()

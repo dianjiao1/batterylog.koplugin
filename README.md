@@ -260,13 +260,13 @@ Changes are welcome. Two rules: no repeating timers, and never let color be the 
 | File | What it does |
 |---|---|
 | `main.lua` | Handles KOReader's events and the menu |
-| `bl_collector.lua`, `bl_recorder.lua` | Read the device, and decide when to |
-| `bl_store.lua` | Keeps the records in SQLite, and defines the `intervals` view |
-| `bl_analysis.lua` | Calculates all the numbers |
-| `bl_dashboard.lua`, `bl_advanced.lua`, `bl_data.lua` | Build the pages |
-| `bl_history.lua`, `bl_codec.lua` | Compress and delete records |
-| `bl_page.lua`, `bl_draw.lua`, `bl_text.lua` | Lay out, draw and word them |
-| `bl_gettext.lua` | Keeps the text in English |
+| `batterylog/collector.lua`, `batterylog/recorder.lua` | Read the device, and decide when to |
+| `batterylog/store.lua` | Keeps the records in SQLite, and defines the `intervals` view |
+| `batterylog/analysis.lua` | Calculates all the numbers |
+| `batterylog/dashboard.lua`, `batterylog/advanced.lua`, `batterylog/data.lua` | Build the pages |
+| `batterylog/history.lua`, `batterylog/codec.lua` | Compress and delete records |
+| `batterylog/page.lua`, `batterylog/draw.lua`, `batterylog/text.lua` | Lay out, draw and word them |
+| `batterylog/gettext.lua` | Keeps the text in English |
 | `fonts/`, `icons/` | Make the pages look the same on every device |
 
 ## Credits

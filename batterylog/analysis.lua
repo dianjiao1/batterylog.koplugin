@@ -3,7 +3,7 @@
 -- involve charging are left out, and so is time that wasn't recorded (modes
 -- "off" and "unknown") unless it is asked for.
 
-local _ = require("bl_gettext")
+local _ = require("batterylog/gettext")
 local T = require("ffi/util").template
 
 local Analysis = {}

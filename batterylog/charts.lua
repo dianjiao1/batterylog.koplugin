@@ -1,9 +1,9 @@
-local Draw = require("bl_draw")
-local Cells = require("bl_cells")
+local Draw = require("batterylog/draw")
+local Cells = require("batterylog/cells")
 local PAD, each, tapCell = Cells.PAD, Cells.each, Cells.tapCell
 local px, mm = Draw.px, Draw.mm
-local Text = require("bl_text")
-local _ = require("bl_gettext")
+local Text = require("batterylog/text")
+local _ = require("batterylog/gettext")
 local Block = {}
 
 --- A bar across: label, note, parts ({ { share (0 to 1), style } }, end to end), tap

@@ -1,8 +1,8 @@
 -- How numbers, times and names are put into words.
 
-local Analysis = require("bl_analysis")
+local Analysis = require("batterylog/analysis")
 local datetime = require("datetime")
-local _ = require("bl_gettext")
+local _ = require("batterylog/gettext")
 local T = require("ffi/util").template
 
 local Text = {}

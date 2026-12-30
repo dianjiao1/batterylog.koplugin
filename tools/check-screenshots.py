@@ -28,7 +28,10 @@ for size in ("600x800", "1024x768"):
         (home / "patches").mkdir(parents=True)
         shutil.copy(root / "tools/render.lua", home / "patches/2-batterylog.lua")
         (home / "settings.reader.lua").write_text('return {quickstart_shown_version=999999999999}')
+        # Older revisions kept the page module at the plugin root.
+        page_module = "bl_page" if (source / "bl_page.lua").is_file() else "batterylog/page"
         env = dict(os.environ, KO_HOME=str(home), BL_SOURCE=str(source), BL_OUTPUT=str(home),
+                   BL_PAGE_MODULE=page_module,
                    SDL_VIDEODRIVER="dummy", SDL_VIDEO_DRIVER="dummy", SDL_RENDER_DRIVER="software",
                    EMULATE_READER_W=width, EMULATE_READER_H=height, EMULATE_READER_DPI="160",
                    TZ="UTC", LC_ALL="C")
