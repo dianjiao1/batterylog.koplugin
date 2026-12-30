@@ -59,6 +59,8 @@ local STYLES = {
     charging = { gray = Blitbuffer.COLOR_WHITE, color = "#FFB648", hatch = true },
     closed = { gray = Blitbuffer.COLOR_WHITE, dots = true },
     other = { gray = Blitbuffer.COLOR_WHITE, outline = true }, -- not the one it's about
+    charted = { gray = Blitbuffer.COLOR_BLACK }, -- records in charts, and those kept out of them
+    compressed = { gray = Blitbuffer.COLOR_WHITE, dots = true },
     rough = { gray = Blitbuffer.COLOR_WHITE, outline = true },
 }
 

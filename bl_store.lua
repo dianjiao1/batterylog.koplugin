@@ -22,7 +22,7 @@ local CYCLE_COLUMNS = { "first", "last", "start_ts", "end_ts", "secs", "level_fr
 -- The version of the tables, kept in the file (PRAGMA user_version). Files from
 -- before 0.6 say 0. To change a table: raise this, and bring older files up to
 -- date in Store:prepare. The view needs no version: it is compared as text.
-local VERSION = 3 -- one drain source per discharge stretch
+local VERSION = 4 -- one drain source per discharge stretch; compressed history
 
 -- What SQLite may keep next to the database.
 local SIDE_FILES = { "-wal", "-shm", "-journal" }
@@ -48,7 +48,7 @@ local CHARGING = [[CASE WHEN a.charging = 1 OR (b.charging = 1 AND b.reason <> '
 -- stretch, carry forward its start and any bad reading. The endpoints can
 -- come back into agreement, so test their drop again on every extension.
 -- A gauge that stands still while the level falls may be stuck.
-local function extendStretches(conn, previous)
+local function extendStretches(conn, previous, stop)
     conn:exec(string.format([[
         WITH steps AS (
             SELECT a.id, a.id - ROW_NUMBER() OVER (ORDER BY a.id) AS run,
@@ -56,7 +56,7 @@ local function extendStretches(conn, previous)
                          AND a.charge_full > 0 AND a.charge_full = b.charge_full
                         THEN 1 ELSE 0 END AS valid
             FROM samples a JOIN samples b ON b.id = a.id + 1
-            WHERE a.id >= %d AND (]] .. CHARGING .. [[) = 0
+            WHERE a.id >= %d AND a.id < %d AND (]] .. CHARGING .. [[) = 0
         ), runs AS (
             SELECT MIN(id) AS first, MAX(id) AS last, MIN(valid) AS valid
             FROM steps GROUP BY run
@@ -72,7 +72,21 @@ local function extendStretches(conn, previous)
                         <= max(2, (a.batt - b.batt) * 0.1)
                     THEN 1 ELSE 0 END
         FROM joined j JOIN samples a ON a.id = j.first JOIN samples b ON b.id = j.last + 1
-    ]], previous))
+    ]], previous, stop or 1e15))
+end
+
+-- A hidden or removed sample breaks the interval chain. Recompute the
+-- derived rows in small windows, skipping gaps between retained IDs.
+function Store.rebuild(conn)
+    conn:exec("DELETE FROM cycles")
+    conn:exec("DELETE FROM stretches")
+    local start = 0
+    while true do
+        local first = conn:rowexec("SELECT min(id) FROM samples WHERE id >= " .. start)
+        if not first then break end
+        start = tonumber(first) + 512
+        extendStretches(conn, tonumber(first), start)
+    end
 end
 
 -- Seek to the nearest stretch start, even if it predates the selected period.
@@ -157,14 +171,19 @@ function Store:prepare(conn)
             .. table.concat(columns, ", ") .. ")")
         conn:exec("CREATE TABLE IF NOT EXISTS procs (start_ts NUMERIC, end_ts NUMERIC, "
             .. "mode TEXT, name TEXT, cpu_s NUMERIC)")
-        if (tonumber(conn:rowexec("PRAGMA user_version")) or 0) < VERSION then
-            conn:exec("DROP TABLE IF EXISTS cycles") -- derived data, rebuilt on demand
+        local version = tonumber(conn:rowexec("PRAGMA user_version")) or 0
+        if version < VERSION then
+            -- No version has changed the recorded rows, only what is worked out from them.
+            conn:exec("DROP TABLE IF EXISTS cycles")
             conn:exec("DROP TABLE IF EXISTS stretches")
+            conn:exec("CREATE TABLE cycles (" .. table.concat(CYCLE_COLUMNS, " NUMERIC, ") .. " NUMERIC)")
             conn:exec("CREATE TABLE stretches (first INTEGER PRIMARY KEY, last INTEGER UNIQUE, valid INTEGER, used_gauge INTEGER)")
-            extendStretches(conn, 0)
+            conn:exec("CREATE TABLE archive (id INTEGER PRIMARY KEY, kind TEXT, lo INTEGER, hi INTEGER, n INTEGER, payload BLOB NOT NULL)")
+            -- holds all but the payload, so that counting never reads the blocks
+            conn:exec("CREATE INDEX archive_span ON archive (kind, lo, hi, n)")
+            Store.rebuild(conn)
             conn:exec("PRAGMA user_version = " .. VERSION)
         end
-        conn:exec("CREATE TABLE IF NOT EXISTS cycles (" .. table.concat(CYCLE_COLUMNS, " NUMERIC, ") .. " NUMERIC)")
         conn:exec("CREATE INDEX IF NOT EXISTS samples_ts ON samples (ts)")
         conn:exec("CREATE INDEX IF NOT EXISTS procs_end ON procs (end_ts)")
         -- only written when it changed, not at every start
@@ -218,6 +237,9 @@ function Store:write(fn)
     end)
 end
 
+Store.columns = { samples = { "id", unpack(SAMPLE_COLUMNS) }, procs = PROC_COLUMNS }
+Store.insert = insert
+
 function Store:flush()
     if #self.samples + #self.procs == 0 then return end
     self:write(function(conn)
@@ -235,13 +257,10 @@ function Store:keepCycles(rows)
     self:write(function(conn) insert(conn, "cycles", CYCLE_COLUMNS, rows) end)
 end
 
---- Calls fn(values, header) for every row of a query, one at a time. values is
--- a list with holes for NULL; numbers are Lua numbers.
-function Store:each(sql, fn)
-    pcall(self.flush, self) -- if it can't be written now, still show what's there
-    self:run(function(conn)
-        local stmt = conn:prepare(sql)
-        local header = {}
+function Store.stream(conn, sql, fn)
+    local stmt = conn:prepare(sql)
+    local header = {}
+    local ok, err = pcall(function()
         local values = stmt:step({}, header)
         while values do
             for i = 1, #header do
@@ -250,14 +269,24 @@ function Store:each(sql, fn)
             fn(values, header)
             values = stmt:step({})
         end
-        stmt:close()
+    end)
+    stmt:close()
+    if not ok then error(err, 0) end
+end
+
+--- Calls fn(values, header) for every row of a query, one at a time. values is
+-- a list with holes for NULL; numbers are Lua numbers.
+function Store:each(sql, fn)
+    pcall(self.flush, self) -- if it can't be written now, still show what's there
+    self:run(function(conn)
+        Store.stream(conn, sql, fn)
     end, true)
 end
 
---- Rows of a query as a list of { column = value }.
-function Store:query(sql)
+--- Rows of a query on an open connection, as a list of { column = value }.
+function Store.rows(conn, sql)
     local rows = {}
-    self:each(sql, function(values, names)
+    Store.stream(conn, sql, function(values, names)
         local row = {}
         for i, name in ipairs(names) do row[name] = values[i] end
         rows[#rows + 1] = row
@@ -265,9 +294,20 @@ function Store:query(sql)
     return rows
 end
 
+--- The same on the store's own file.
+function Store:query(sql)
+    pcall(self.flush, self) -- as in each
+    local rows
+    self:run(function(conn) rows = Store.rows(conn, sql) end, true)
+    return rows
+end
+
+--- For a snapshot (bl_history.lua) to replace: this store keeps nothing open.
+function Store:close() end
+
 function Store:clear()
     self:write(function(conn)
-        for _, name in ipairs({ "samples", "procs", "cycles", "stretches" }) do conn:exec("DELETE FROM " .. name) end
+        for _, name in ipairs({ "samples", "procs", "cycles", "stretches", "archive" }) do conn:exec("DELETE FROM " .. name) end
     end)
     self.samples, self.procs = {}, {}
     os.remove(self:damagedPath())
@@ -276,6 +316,7 @@ end
 
 function Store:removeTitles()
     self:write(function(conn)
+        require("bl_history").removeTitles(conn)
         conn:exec("UPDATE samples SET book = NULL WHERE book IS NOT NULL")
     end)
     for _, row in ipairs(self.samples) do row.book = nil end

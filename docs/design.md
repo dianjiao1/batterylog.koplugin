@@ -106,9 +106,33 @@ To find the source for an interval, the view looks up the nearest stretch start 
 The `used_gauge` column identifies the source of each measured drop. Coverage counts overlapping wall-clock
 seconds once and includes charging. The two drain source totals exclude charging.
 
-**The file says which version its tables have** (`PRAGMA user_version`, now 3). To change a table, raise `VERSION`
+**The file says which version its tables have** (`PRAGMA user_version`, now 4). To change a table, raise `VERSION`
 in `bl_store.lua` and bring older files up to date in `Store:prepare`. The view needs no version: the plugin
 replaces it whenever its text has changed.
+
+### History and retention
+
+Version 4 added the `archive` table. No version so far has changed the recorded rows, so opening any older file
+takes the same single step: keep the samples and process readings, and rebuild the cycles and stretches from them.
+
+`bl_history.lua` handles date selection, compression, deletion and opening the combined history. The normal
+dashboard and export only read active data. No timer or recording event starts maintenance. A manual selection
+runs from local midnight on the first day up to midnight after the last day. Samples use their timestamp and
+process readings use their end time. Timestamps determine membership even when the clock moved backwards.
+
+Each archive block holds up to 128 rows in `Store.columns` order, including sample IDs. Format 1 uses a
+version prefix, null markers, decimal numbers and byte-counted strings. Preserve that field order when adding
+columns or introduce another codec version. The writer verifies zlib decompression before removing live rows.
+Deletion also filters intersecting blocks. Each block keeps its number of rows and its first and last time in an
+index of their own, so the Records page counts compressed records without reading the blocks, and deletion unpacks
+only those that lie partly outside the range. Each operation commits together with any necessary cache invalidation.
+SQLite reuses the freed pages, so the file never shrinks. The log is too small for a `VACUUM` to be worth offering.
+
+The original IDs leave gaps in the active log. The intervals view requires consecutive IDs, and the cycle
+query splits at gaps. Rebuilding stretches uses windows of 512 intervals. On an explicit request, the plugin
+copies active rows and expands archive blocks into a separate temporary SQLite database, then rebuilds the
+derived data there. The snapshot has its own cycle cache. Closing the dashboard closes the snapshot. It needs
+temporary space proportional to the full history. The recorder keeps writing to the original database.
 
 **A damaged file is set aside.** SQLite can't write to it again, so recording would stop for good. The plugin
 renames it to `batterylog.sqlite3.damaged`, starts a new one, and tells you when you next open Battery log.

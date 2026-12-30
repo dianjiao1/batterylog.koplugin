@@ -164,16 +164,44 @@ The switch starts off each time you open the export page. Each save replaces the
 
 ## Settings
 
-In **Tools → Battery log**:
+Open **Battery log → Advanced → Settings**:
 
 | Setting | Default | |
 |---|---|---|
 | Keep recording | on | If you turn it off, you keep what is already recorded |
-| Record background processes | on | Needed to find the cause of a bad night, but the most work for the device |
-| Record book titles | off | Lets you compare books in Explore. Turning it off keeps the titles already recorded |
-| Remove recorded book titles | | Clears titles in the current log. Recording settings, damaged copies and exports stay unchanged |
-| Check the battery every | 2 min | Only while you use the device |
-| Delete all recorded data | | Asks first. You can't undo it |
+| Check every | 2 min | Only while you use the device |
+| Background processes | on | Needed to find the cause of a bad night, but the most work for the device |
+| Book titles | off | Lets you compare books in Explore. Turning it off keeps the titles already recorded |
+| Remove recorded book titles | | Clears the titles in the log. Damaged copies and exports stay unchanged |
+
+**Tools → Battery log** has only what must work when the pages can't open: **Keep recording** and
+**Delete all recorded data**. The second asks first. You can't undo it.
+
+### Managing records
+
+**Advanced → Records** shows how many records you have, how much space they take and which dates are compressed.
+Nothing is compressed or deleted automatically.
+
+- **Compress records** keeps every reading in the database but hides the selected records from charts, statistics
+  and CSV exports.
+- **Delete records** permanently removes the selected records, even if compressed. It leaves existing CSV files
+  alone. To save a full copy first, use **Open with compressed records** if you have any.
+- **Open with compressed records** opens a temporary copy of the full history, marked *Archive*. Choose
+  **Advanced → Save CSV files** during this visit to include compressed records. To go back, choose
+  **Records → Return to the ordinary view** or close Battery log. The copy takes time and temporary storage to
+  build. New readings appear next time.
+
+Compressing or deleting doesn't make the database file smaller. The space is reused for new records.
+
+To choose the records, select an age, such as **90 days**, or two days in the calendar. The days can be in
+different months, in either order, and both are included. For a single day, select it once. Select the month's name
+to jump to another month or year. You see how many records that is before you confirm.
+
+The plugin uses the device's local calendar and the time a reading was taken. Process readings use their end
+time. A gap in the readings breaks a charge cycle.
+
+Removing titles and deleting all data also apply to compressed records. Earlier versions cannot read compressed
+records. Keep a backup before downgrading.
 
 ## Does it drain the battery itself?
 
@@ -215,7 +243,8 @@ Changes are welcome. Two rules: no repeating timers, and never let color be the 
 | `bl_collector.lua`, `bl_recorder.lua` | Read the device, and decide when to |
 | `bl_store.lua` | Keeps the records in SQLite, and defines the `intervals` view |
 | `bl_analysis.lua` | Calculates all the numbers |
-| `bl_dashboard.lua`, `bl_advanced.lua` | Build the pages |
+| `bl_dashboard.lua`, `bl_advanced.lua`, `bl_data.lua` | Build the pages |
+| `bl_history.lua`, `bl_codec.lua` | Compress and delete records |
 | `bl_page.lua`, `bl_draw.lua`, `bl_text.lua` | Lay out, draw and word them |
 | `bl_gettext.lua` | Keeps the text in English |
 | `fonts/`, `icons/` | Make the pages look the same on every device |

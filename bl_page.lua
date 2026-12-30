@@ -8,6 +8,7 @@ local Device = require("device")
 local Draw = require("bl_draw")
 local Geom = require("ui/geometry")
 local GestureRange = require("ui/gesturerange")
+local ConfirmBox = require("ui/widget/confirmbox")
 local InfoMessage = require("ui/widget/infomessage")
 local InputContainer = require("ui/widget/container/inputcontainer")
 local Text = require("bl_text")
@@ -24,16 +25,21 @@ local Block = {}
 for name, widget in pairs(require("bl_widgets")) do Block[name] = widget end
 for name, chart in pairs(require("bl_charts")) do Block[name] = chart end
 
+local function say(text) UIManager:show(InfoMessage:new{ text = text }) end
+
 --- Calls fn, and shows what went wrong if it fails, such as a database that
 -- can't be read. KOReader catches nothing that fails after a tap: it would stop.
 local function guard(fn, ...)
     local ok, result = pcall(fn, ...)
     if ok then return result end
     logger.warn("batterylog:", result)
-    UIManager:nextTick(function()
-        UIManager:show(InfoMessage:new{ text = T(_("Battery log could not do that:\n%1"), Text.error(result)) })
-    end)
+    UIManager:nextTick(function() say(T(_("Battery log could not do that:\n%1"), Text.error(result))) end)
     return true
+end
+
+--- Asks first; fn may read or change the database.
+local function ask(text, ok_text, fn)
+    UIManager:show(ConfirmBox:new{ text = text, ok_text = ok_text, ok_callback = function() guard(fn) end })
 end
 
 ------------------------------------------------------------ the page
@@ -460,4 +466,4 @@ function Page:onClose()
     return true
 end
 
-return { Page = Page, Block = Block, guard = guard, bookMoved = bookMoved, belowClosed = belowClosed }
+return { Page = Page, Block = Block, guard = guard, ask = ask, say = say, bookMoved = bookMoved, belowClosed = belowClosed }

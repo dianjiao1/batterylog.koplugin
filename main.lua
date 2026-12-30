@@ -41,24 +41,31 @@ local recorder
 local resume_check
 
 -- what's on the screen, the closest a KOReader plugin gets to "which app"
-local function currentScreen()
-    local row = { night = G_reader_settings:isTrue("night_mode") and 1 or 0,
-                  rotation = Device.screen:getRotationMode() }
+local function screenContext()
     local ReaderUI = package.loaded["apps/reader/readerui"]
     local FileManager = package.loaded["apps/filemanager/filemanager"]
     local reader = ReaderUI and ReaderUI.instance
-    row.context = (reader and "reader") or (FileManager and FileManager.instance and "library") or "other"
+    local context = (reader and "reader") or (FileManager and FileManager.instance and "library") or "other"
+    local top
     local stack = UIManager._window_stack
     for i = #stack, 1, -1 do
         local name = stack[i].widget.name
         -- SimpleUI can keep its home screen hidden below the book
         if name == "homescreen" and not stack[i].widget._parked then
-            row.context = "home"
+            context = "home"
             break
         end
-        if not row.top and type(name) == "string" then row.top = name end
+        if not top and type(name) == "string" then top = name end
         if name == "ReaderUI" then break end
     end
+    return context, top, reader
+end
+
+local function currentScreen()
+    local row = { night = G_reader_settings:isTrue("night_mode") and 1 or 0,
+                  rotation = Device.screen:getRotationMode() }
+    local reader
+    row.context, row.top, reader = screenContext()
     local file = reader and reader.document and reader.document.file
     if file then
         row.doc_type = (util.getFileNameSuffix(file) or ""):lower()
@@ -150,7 +157,7 @@ function BatteryLog:onInputEvent()
     self.poll_pending = true
     UIManager:nextTick(function()
         self.poll_pending = false
-        record(function(r) r:poll(setting("interval"), currentScreen().context) end)
+        record(function(r) r:poll(setting("interval"), (screenContext())) end)
     end)
 end
 
@@ -213,12 +220,15 @@ function BatteryLog:onDispatcherRegisterActions()
     })
 end
 
-function BatteryLog:onShowBatteryLog()
+local showLog
+function showLog(self, archived)
     local Dashboard = require("bl_dashboard")
     require("bl_page").guard(function()
         if setting("enabled") then sample("tick") end
-        Dashboard:show{
-            store = getStore(), -- also with recording off
+        local db = getStore()
+        if archived then db = require("bl_history").withArchive(db) end
+        local ok, err = pcall(Dashboard.show, Dashboard, {
+            store = db,
             prefs = settings(),
             export_dir = DataStorage:getFullDataDir() .. "/batterylog",
             device_name = Device.model,
@@ -226,15 +236,26 @@ function BatteryLog:onShowBatteryLog()
             setProcesses = function(on) self:setProcesses(on) end,
             status = function() return self:status() end,
             setRecording = function(on) self:setRecording(on) end,
-        }
+            stopRecording = function(done) self:stopRecording(done) end,
+            setting = setting,
+            removeTitles = function() getStore():removeTitles() end, -- also from a copy with compressed records
+            openLog = function(with_archive) showLog(self, with_archive) end,
+        })
+        if not ok then
+            db:close()
+            error(err, 0)
+        end
         if settings().damaged then
             settings().damaged = nil
-            UIManager:show(require("ui/widget/infomessage"):new{
-                text = _("The file with your records was damaged, so Battery log has started a new one.\n\n"
-                    .. "The old one is kept in koreader/settings, as batterylog.sqlite3.damaged.") })
+            require("bl_page").say(_("The file with your records was damaged, so Battery log has started a new one.\n\n"
+                .. "The old one is kept in koreader/settings, as batterylog.sqlite3.damaged."))
         end
     end)
     return true
+end
+
+function BatteryLog:onShowBatteryLog()
+    return showLog(self, false)
 end
 
 --- { enabled, error (nil if all is well), stopped (it won't try again by itself) }
@@ -257,20 +278,18 @@ function BatteryLog:setProcesses(on)
     record(Recorder.resetProcesses)
 end
 
-local function toggle(key)
-    settings()[key] = not setting(key)
+--- Asks first, then calls done.
+function BatteryLog:stopRecording(done)
+    require("bl_page").ask(_("Stop recording? What the battery does from now on will be missing from Battery log. "
+        .. "What is already recorded stays."), _("Stop recording"), function()
+            self:setRecording(false)
+            done()
+        end)
 end
 
+-- Only what has to work when Battery log can't be opened. The rest is on its
+-- own Settings and Records pages (bl_data.lua).
 function BatteryLog:addToMainMenu(menu_items)
-    local intervals = {}
-    for __, seconds in ipairs({ 60, 120, 300, 600 }) do
-        intervals[#intervals + 1] = {
-            text = T(_("%1 min"), seconds / 60),
-            checked_func = function() return setting("interval") == seconds end,
-            radio = true,
-            callback = function() settings().interval = seconds end,
-        }
-    end
     menu_items.batterylog = {
         text = _("Battery log"),
         sorting_hint = "tools",
@@ -285,78 +304,33 @@ function BatteryLog:addToMainMenu(menu_items)
                 checked_func = function() return setting("enabled") end,
                 callback = function(touchmenu)
                     if not setting("enabled") then return self:setRecording(true) end
-                    UIManager:show(require("ui/widget/confirmbox"):new{
-                        text = _("Stop recording? What the battery does from now on will be missing from Battery log. "
-                            .. "What is already recorded stays."),
-                        ok_text = _("Stop recording"),
-                        ok_callback = function()
-                            self:setRecording(false)
-                            if touchmenu then touchmenu:updateItems() end
-                        end,
-                    })
+                    self:stopRecording(function() if touchmenu then touchmenu:updateItems() end end)
                 end,
             },
-            {
-                text = _("Record background processes"),
-                checked_func = function() return setting("processes") end,
-                callback = function() self:setProcesses(not setting("processes")) end,
-            },
-            {
-                text = _("Record book titles"),
-                checked_func = function() return setting("record_titles") end,
-                callback = function()
-                    toggle("record_titles")
-                    if not setting("record_titles") then
-                        UIManager:show(require("ui/widget/infomessage"):new{
-                            text = _("Previously recorded titles remain in the log. Choose Remove recorded book titles to delete them."),
-                        })
-                    end
-                end,
-            },
-            {
-                text = _("Remove recorded book titles"),
-                callback = function()
-                    UIManager:show(require("ui/widget/confirmbox"):new{
-                        text = _("Remove all book titles from the current log? This cannot be undone. Other data, recording settings, damaged copies and exported files stay unchanged."),
-                        ok_text = _("Remove titles"),
-                        ok_callback = function()
-                            require("bl_page").guard(function()
-                                getStore():removeTitles()
-                                UIManager:show(require("ui/widget/infomessage"):new{
-                                    text = _("Book titles removed from the current log."),
-                                })
-                            end)
-                        end,
-                    })
-                end,
-            },
-            { text = _("Check the battery every (while in use)"), sub_item_table = intervals },
             {
                 text = _("Delete all recorded data"),
                 keep_menu_open = true,
                 callback = function()
+                    local Pages = require("bl_page")
                     -- deleting is also the way out when the records can't be read
-                    local ok, first = pcall(require("bl_analysis").firstTime, getStore())
-                    local InfoMessage = require("ui/widget/infomessage")
-                    if ok and not first and not getStore():hasDamaged() then
-                        UIManager:show(InfoMessage:new{ text = _("Nothing has been recorded yet.") })
+                    local ok, first = pcall(function()
+                        if require("bl_history").hasArchive(getStore()) then return false end
+                        return require("bl_analysis").firstTime(getStore())
+                    end)
+                    if ok and first == nil and not getStore():hasDamaged() then
+                        Pages.say(_("Nothing has been recorded yet."))
                         return
                     end
-                    UIManager:show(require("ui/widget/confirmbox"):new{
-                        text = (ok and first and T(_("Delete everything recorded since %1? This can't be undone.\n\n"
-                            .. "To keep a copy, first choose Save CSV files on Battery log's Advanced page."),
-                            require("bl_text").shortDate(first) .. os.date(" %Y", first))
-                            or _("Delete everything recorded? This can't be undone."))
-                            .. "\n\n" .. _("Exported files will not be deleted."),
-                        ok_text = _("Delete all records"),
-                        ok_callback = function()
-                            require("bl_page").guard(function()
-                                getStore():clear()
-                                settings().damaged = nil
-                                UIManager:show(InfoMessage:new{ text = _("All records deleted.") })
-                            end)
-                        end,
-                    })
+                    Pages.ask((ok and first and T(_("Delete everything recorded since %1? This can't be undone.\n\n"
+                        .. "To keep a copy, first choose Save CSV files on Battery log's Advanced page."),
+                        require("bl_text").fullDate(first))
+                        or _("Delete everything recorded? This can't be undone."))
+                        .. "\n\n" .. _("This includes compressed records. Exported files will not be deleted."),
+                        _("Delete all records"), function()
+                            getStore():clear()
+                            settings().damaged = nil
+                            Pages.say(_("All records deleted."))
+                        end)
                 end,
             },
         },

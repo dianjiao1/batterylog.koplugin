@@ -437,7 +437,8 @@ end
 --  current (not plugged in since), first (interval id) }. Those that used less
 --  than 5% are left out; with newest, the newest is there all the same.
 function Analysis.cycles(store, newest)
-    -- those that are over are kept, so only what came after them is looked at
+    -- A missing ID splits a cycle just as plugging in does. Cached cycles
+    -- belong to this store only and are invalidated whenever records move.
     local list = store:query("SELECT * FROM cycles ORDER BY first")
     local last, kept = list[#list], #list
     for __, r in ipairs(store:query(string.format([[
@@ -454,7 +455,7 @@ function Analysis.cycles(store, newest)
                          MIN(CASE WHEN mode IN ('awake', 'sleep') AND timed AND drop_pct IS NOT NULL
                                   THEN 1 ELSE 0 END) AS valid,
                          SUM(drop_pct) AS drop_sum
-                  FROM (SELECT *, secs BETWEEN 0 AND %d AS timed, SUM(charging) OVER (ORDER BY id) AS cycle
+                  FROM (SELECT *, secs BETWEEN 0 AND %d AS timed, SUM(charging) OVER (ORDER BY id) + id - ROW_NUMBER() OVER (ORDER BY id) AS cycle
                         FROM intervals WHERE id > %d)
                   WHERE charging = 0 GROUP BY cycle) ORDER BY first]], LONGEST, last and last.last or 0))) do
         r.drop_sum = r.drop_sum or 0
@@ -636,6 +637,7 @@ end
 --- Writes intervals.csv, samples.csv and processes.csv into dir, a row at a
 -- time: a year of samples is too much to hold in memory on a reader.
 function Analysis.export(store, dir, device_name, with_titles)
+    store:flush()
     local counts = {}
     for __, t in ipairs({
         { "intervals", "intervals", "id" },

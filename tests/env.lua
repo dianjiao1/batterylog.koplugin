@@ -123,7 +123,7 @@ local plain = { new = function(_, t) return t end }
 provide("ui/geometry", plain)
 provide("ui/gesturerange", plain)
 provide("logger", { warn = function(...) error(table.concat({ ... }, " "), 0) end })
-for _, kind in ipairs({ "buttondialog", "confirmbox", "infomessage" }) do
+for _, kind in ipairs({ "buttondialog", "confirmbox", "infomessage", "datetimewidget" }) do
     provide("ui/widget/" .. kind, { new = function(_, t)
         t.kind = kind
         if kind == "buttondialog" then

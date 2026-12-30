@@ -25,6 +25,12 @@ local function number(n)
 end
 Text.number = number
 
+--- "18,240"
+function Text.count(n)
+    local s = string.format("%.0f", n)
+    return (s:reverse():gsub("(%d%d%d)", "%1,"):reverse():gsub("^,", ""))
+end
+
 function Text.percent(n) return string.format("%.0f%%", math.max(0, n)) end
 
 --- What a sleep lost, for a figure: "3", or "<1"
@@ -88,6 +94,9 @@ function Text.date(ts) return (os.date("%a %d %b", ts):gsub(" 0", " ")) end
 --- "3 Dec"
 function Text.shortDate(ts) return (os.date("%d %b", ts):gsub("^0", "")) end
 
+--- "3 Dec 2026"
+function Text.fullDate(ts) return Text.shortDate(ts) .. os.date(" %Y", ts) end
+
 function Text.month(ts) return os.date("%b %Y", ts) end
 
 local function dayStart(ts, add)
@@ -95,6 +104,18 @@ local function dayStart(ts, add)
     return os.time{ year = d.year, month = d.month, day = d.day + (add or 0), hour = 0 }
 end
 Text.dayStart = dayStart
+
+--- The first midnight of a month; add: this many months later
+function Text.monthStart(ts, add)
+    local d = os.date("*t", ts)
+    return os.time{ year = d.year, month = d.month + (add or 0), day = 1, hour = 0 }
+end
+
+--- "45 KB", "3.2 MB"
+function Text.size(bytes)
+    if bytes < 1024 * 1024 then return T(_("%1 KB"), math.ceil(bytes / 1024)) end
+    return T(_("%1 MB"), number(bytes / 1024 / 1024))
+end
 
 --- Today, Yesterday, or the date.
 function Text.day(ts)

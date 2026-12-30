@@ -6,7 +6,7 @@ local HERE = arg[0]:match("^(.*/)") or "./"
 package.path = HERE .. "?.lua;" .. HERE .. "../?.lua;" .. package.path
 local Env = require("env")
 local Analysis, Collector = require("bl_analysis"), require("bl_collector")
-local Dashboard, Advanced = require("bl_dashboard"), require("bl_advanced")
+local Dashboard, Advanced, Data = require("bl_dashboard"), require("bl_advanced"), require("bl_data")
 local Recorder, Store, Text = require("bl_recorder"), require("bl_store"), require("bl_text")
 
 local logger = require("logger")
@@ -32,6 +32,13 @@ local function has(text, part)
 end
 
 -- Calls fn(path) with a new folder, which is deleted afterwards.
+local function readCsv(dir, name)
+    local f = assert(io.open(dir .. "/" .. name .. ".csv"))
+    local text = f:read("*a")
+    f:close()
+    return text
+end
+
 local function inFolder(fn)
     local dir = os.tmpname()
     os.remove(dir)
@@ -45,6 +52,15 @@ local function newStore()
     local path = os.tmpname()
     files[#files + 1] = path
     return Store.new(path, false), path
+end
+
+-- Turns a store's file into one that an older version left behind.
+local function makeOld(store, version)
+    store:write(function(conn)
+        conn:exec("DROP TABLE archive")
+        if version < 3 then conn:exec("DROP TABLE stretches") end
+        conn:exec("PRAGMA user_version = " .. version)
+    end)
 end
 
 -- Writes samples the way the device would. at(secs, reason, fields) goes on in
@@ -109,11 +125,23 @@ local function open(store, prefs, batt)
     Dashboard:show{ store = store, prefs = prefs or {}, export_dir = "/nowhere", device_name = "test",
         now = function() return { batt = batt or 57, charging = 0 } end,
         status = function() return { enabled = state.enabled, stopped = false } end,
-        setRecording = function(on) state.enabled = on end }
+        setRecording = function(on) state.enabled = on end,
+        setting = function(key) return ({ interval = 120, processes = true, record_titles = false })[key] end }
     return state
 end
 
 -- every page there is, as { name, function that opens it }
+-- Touches the page on top where it shows this text; and what it says after that.
+local function touch(text)
+    local _text, page = Env.paint()
+    for _, d in ipairs(Env.drawn) do
+        if d.text == text then
+            page:onTapPage(nil, { pos = { x = d.x + 1, y = d.y - 1 } })
+            return Env.paint()
+        end
+    end
+    error("not on the page: " .. text .. "\n" .. _text, 2)
+end
 local function allPages(store, prefs)
     local pages = {}
     local function page(name, fn) pages[#pages + 1] = { name, fn } end
@@ -134,6 +162,8 @@ local function allPages(store, prefs)
     page("compare", function() Advanced:compare() end)
     page("cycles", function() Advanced:cycles() end)
     page("processes", function() Advanced:processes() end)
+    page("settings", function() Data.settings(Dashboard) end)
+    page("records", function() Data.records(Dashboard) end)
     local sleeps = Analysis.sleeps(store, Env.now - 60 * DAY)
     if #sleeps > 0 then page("one sleep", function() Dashboard:sleepPage(sleeps[#sleeps]) end) end
     return pages
@@ -190,6 +220,14 @@ test("collector: battery, processor time and processes from the system's files",
         same(row.wifi, 1, "Wi-Fi on, not connected")
         on = false
         same(Collector.read(env).wifi, 0, "Wi-Fi off")
+        local radio = "/sys/class/rfkill/rfkill1/"
+        put(radio .. "type", "bluetooth")
+        put(radio .. "state", "0")
+        same(Collector.read(env).bt, nil, "absent radio is not probed on every sample")
+        Collector.reset()
+        same(Collector.read(env).bt, 0)
+        put(radio .. "state", "1")
+        same(Collector.read(env).bt, 1, "switch state is read even with a cached path")
         local procs = Collector.processes()
         same(procs["7:900"].name, "a (b) c", "process name")
         same(procs["7:900"].ticks, 200, "process ticks")
@@ -283,9 +321,7 @@ test("privacy: title-free CSV preserves process and device names and original da
     inFolder(function(dir)
         Analysis.export(store, dir, "Device")
         for _, name in ipairs({ "samples", "intervals", "processes" }) do
-            local f = assert(io.open(dir .. "/" .. name .. ".csv"))
-            local text = f:read("*a")
-            f:close()
+            local text = readCsv(dir, name)
             assert(not text:find("Private"))
             has(text, "Device")
             if name == "processes" then has(text, "reader") end
@@ -528,18 +564,209 @@ test("store: deleted while KOReader runs, the file is made again", function()
     same(#store:query("SELECT id FROM samples"), 1)
 end)
 
+local History = require("bl_history")
+
+test("history: compression preserves full CSV, cycle and page data through a restart", function()
+    local store = manyDays(20)
+    local function csv(dir)
+        Analysis.export(store, dir, "Device", true)
+        local contents = {}
+        for _, name in ipairs({ "samples", "intervals", "processes" }) do
+            contents[name] = readCsv(dir, name)
+        end
+        return contents
+    end
+    inFolder(function(dir)
+        local first = Analysis.firstTime(store)
+        local before = csv(dir)
+        local totals = Analysis.totals(store, NOW - 16*DAY, NOW - DAY)
+        local cycles = Analysis.cycles(store)
+        local processes = Analysis.processes(store, NOW - 19*DAY, NOW - 17*DAY)
+        local cut = NOW - 5*DAY
+        assert(History.maintain(store, "compress", 0, cut) > 0)
+        same(History.maintain(store, "compress", 0, cut), 0)
+        store = Store.new(store.path, false)
+        assert(Analysis.firstTime(store) >= cut)
+        assert(csv(dir).samples ~= before.samples)
+        local live = store
+        store = History.withArchive(live)
+        same(Analysis.firstTime(store), first)
+        local after = csv(dir)
+        for name, text in pairs(before) do assert(after[name] == text, name .. " changed") end
+        near(Analysis.totals(store, NOW - 16*DAY, NOW - DAY).awake.drop, totals.awake.drop)
+        near(Analysis.processes(store, NOW - 19*DAY, NOW - 17*DAY).awake[1].cpu_s, processes.awake[1].cpu_s)
+        store:write(function(c) c:exec("DELETE FROM cycles") end)
+        same(#Analysis.cycles(store), #cycles)
+        store:close()
+        store = live
+        assert(History.maintain(store, "delete", 0, NOW - 12*DAY) > 0)
+        assert(Analysis.firstTime(store) >= NOW - 12*DAY)
+        same(#Analysis.timeline(store, NOW - 12*DAY, NOW - 10*DAY), 0)
+        local full = History.withArchive(store)
+        assert(#Analysis.timeline(full, NOW - 12*DAY, NOW - 10*DAY) > 0)
+        assert(Analysis.firstTime(full) >= NOW - 12*DAY)
+        full:close()
+        assert(History.maintain(store, "delete", 0, NOW - DAY) > 0)
+        same(#store:query("SELECT * FROM archive"), 0)
+        assert(Analysis.firstTime(store) >= NOW - DAY)
+    end)
+end)
+
+test("history: titles, exact cutoff, privacy, appending and clear", function()
+    local store, at = history(NOW - 10*DAY)
+    for i = 1, 240 do
+        at(HOUR, "tick", { book = '雪, "test"\n:;-', batt = 100 - math.floor(i/4), cpu_s = i/7 })
+    end
+    local cutoff = NOW - 5*DAY
+    same(History.maintain(store, "compress", 0, cutoff), 119)
+    local function rows()
+        local full = History.withArchive(store)
+        local r = full:query("SELECT * FROM samples ORDER BY id")
+        full:close()
+        return r
+    end
+    same(rows()[1].book, '雪, "test"\n:;-')
+    same(rows()[1].cpu_s, 1/7)
+    store:removeTitles()
+    for _, r in ipairs(rows()) do same(r.book, nil) end
+    at(60, "tick", { batt = 39 })
+    same(#Analysis.timeline(store, NOW - 10*DAY, NOW + 120), 121)
+    same(History.maintain(store, "delete", 0, cutoff), 119)
+    same(Analysis.firstTime(store), cutoff)
+    History.maintain(store, "compress", 0, NOW - DAY)
+    store:clear()
+    same(Analysis.firstTime(store), nil)
+    same(#store:query("SELECT * FROM archive"), 0)
+end)
+
+test("history: middle ranges split cycles and delete from both stores", function()
+    local start = NOW - DAY
+    local store, at = history(start)
+    for i = 0, 11 do
+        at(i == 0 and 0 or HOUR, "tick", { batt = 100 - i*5 })
+        store.procs[#store.procs + 1] = { start_ts = start + i*HOUR - 30, end_ts = start + i*HOUR,
+            name = "proc", mode = "awake", cpu_s = 1 }
+    end
+    same(#Analysis.cycles(store), 1)
+    same(History.maintain(store, "compress", start + 3*HOUR, start + 7*HOUR), 8)
+    same(#Analysis.cycles(store), 2)
+    near(Analysis.totals(store, start, NOW).awake.drop, 30)
+    inFolder(function(dir)
+        local live = Analysis.export(store, dir, "device")
+        same(live.samples, 8)
+        same(live.processes, 8)
+        same(live.intervals, 6)
+        local full = History.withArchive(store)
+        same(#Analysis.cycles(full), 1)
+        same(Analysis.export(full, dir, "device").samples, 12)
+        full:close()
+        same(#Analysis.cycles(store), 2)
+        same(History.maintain(store, "delete", start + 5*HOUR, start + 8*HOUR), 6)
+        full = History.withArchive(store)
+        local kept = Analysis.export(full, dir, "device")
+        same(kept.samples, 9)
+        same(kept.processes, 9)
+        same(kept.intervals, 7)
+        same(#Analysis.cycles(full), 2)
+        near(Analysis.totals(full, start, NOW).awake.drop, 35)
+        full:close()
+    end)
+end)
+
+test("history: ordinary reads never decompress even when the whole log is archived", function()
+    local store = manyDays(3)
+    History.maintain(store, "compress", 0, NOW + DAY)
+    store:write(function(c) c:exec("UPDATE archive SET payload=X'00'") end)
+    same(Analysis.firstTime(store), nil)
+    same(#Analysis.cycles(store), 0)
+    same(#Analysis.timeline(store, NOW - 4*DAY, NOW), 0)
+    inFolder(function(dir)
+        local counts = Analysis.export(store, dir, "device")
+        same(counts.samples + counts.intervals + counts.processes, 0)
+    end)
+    same(pcall(History.withArchive, store), false)
+    store:clear()
+    same(History.hasArchive(store), false)
+end)
+
+test("history: upgrading any older version keeps the records and rebuilds the rest", function()
+    for version = 0, 3 do
+        local store = manyDays(20)
+        local function rows(name) return store:query("SELECT * FROM " .. name) end
+        local before = { samples = rows("samples"), procs = rows("procs"), stretches = rows("stretches") }
+        local cycles = Analysis.cycles(store)
+        makeOld(store, version)
+        store = Store.new(store.path, false)
+        for name, old in pairs(before) do
+            local now = rows(name)
+            assert(#old > 0)
+            same(#now, #old, name)
+            for i, r in ipairs(old) do
+                for key, value in pairs(r) do same(now[i][key], value, name .. "." .. key) end
+            end
+        end
+        same(#Analysis.cycles(store), #cycles)
+        same(History.hasArchive(store), false)
+    end
+end)
+
+test("history: a failed block rolls back, and subsequent compression can resume", function()
+    local store = manyDays(80)
+    local before = store:query("SELECT count(*) AS n FROM samples")[1].n
+    store:write(function(c)
+        c:exec([[CREATE TRIGGER failpack AFTER INSERT ON archive WHEN NEW.id > 1
+                 BEGIN SELECT RAISE(ABORT, 'no space'); END]])
+    end)
+    same(pcall(History.maintain, store, "compress", 0, NOW - DAY), false)
+    same(#store:query("SELECT * FROM archive"), 0)
+    same(store:query("SELECT count(*) AS n FROM samples")[1].n, before)
+    store:write(function(c) c:exec("DROP TRIGGER failpack") end)
+    assert(History.maintain(store, "compress", 0, NOW - DAY) > 2048)
+    local full = History.withArchive(store)
+    same(full:query("SELECT count(*) AS n FROM samples")[1].n, before)
+    full:close()
+    same(History.maintain(store, "compress", 0, NOW - DAY), 0)
+end)
+
+test("history: select by date even after a clock change", function()
+    local store, at, row = history(NOW - 100*DAY)
+    at(0, "start")
+    at(99*DAY, "tick")
+    row.ts = 0
+    at(10, "start")
+    at(20, "tick")
+    same(History.maintain(store, "delete", 0, NOW - 30*DAY), 3)
+    same(#store:query("SELECT * FROM samples"), 1)
+end)
+
+test("history: the first live gauge wobble and the interval across the cutoff survive", function()
+    local store, at = history(NOW - 2*DAY)
+    for i = 1, 18 do at(60, "tick", { batt = i == 11 and 89 or 90 }) end
+    local cut = NOW - 2*DAY + 11*60
+    local before = Analysis.timeline(store, cut - 30, cut + 120)
+    same(History.maintain(store, "compress", 0, cut), 10)
+    local full = History.withArchive(store)
+    local after = Analysis.timeline(full, cut - 30, cut + 120)
+    full:close()
+    same(#before, #after)
+    for i, r in ipairs(before) do
+        same(after[i].state, r.state)
+        same(after[i].drop_pct, r.drop_pct)
+    end
+end)
+
 test("store: the file says which version its tables have", function()
     local store = newStore()
-    same(store:query("PRAGMA user_version")[1].user_version, 3)
+    same(store:query("PRAGMA user_version")[1].user_version, 4)
+    makeOld(store, 0)
     store:write(function(conn) -- as 0.5 left it
-        conn:exec("PRAGMA user_version = 0")
         conn:exec("DROP TABLE cycles")
         conn:exec("CREATE TABLE cycles (first, last)")
         conn:exec("INSERT INTO cycles VALUES (1, 2)")
     end)
     local again = Store.new(store.path, false)
     same(#again:query("SELECT secs FROM cycles"), 0)
-    same(again:query("PRAGMA user_version")[1].user_version, 3)
+    same(again:query("PRAGMA user_version")[1].user_version, 4)
 end)
 
 test("store: upgrading version 1 keeps raw records and resets cached cycles", function()
@@ -548,8 +775,8 @@ test("store: upgrading version 1 keeps raw records and resets cached cycles", fu
     at(HOUR, "tick", { batt = 94 })
     store.procs[1] = { start_ts = NOW - HOUR, end_ts = NOW, mode = "awake", name = "reader", cpu_s = 1 }
     store:flush()
+    makeOld(store, 1)
     store:write(function(conn)
-        conn:exec("PRAGMA user_version = 1")
         conn:exec("INSERT INTO cycles (first, last) VALUES (1, 1)")
     end)
     local again = Store.new(store.path, false)
@@ -567,12 +794,7 @@ test("export: three files, with every kind of value in its own column", function
     inFolder(function(dir)
         local counts = Analysis.export(store, dir, "Reader, 2", true)
         same(counts.samples .. " " .. counts.intervals .. " " .. counts.processes, "2 1 1")
-        local function read(name)
-            local f = assert(io.open(dir .. "/" .. name .. ".csv"))
-            local text = f:read("*a")
-            f:close()
-            return text
-        end
+        local function read(name) return readCsv(dir, name) end
         same(read("processes"), 'device,start_ts,end_ts,mode,name,cpu_s\n"Reader, 2",'
             .. NOW .. "," .. NOW + 60 .. ',awake,"a,b",1.25\n')
         for _, name in ipairs({ "samples", "intervals" }) do
@@ -807,9 +1029,8 @@ test("store: version 2 rebuilds stretches and cycles, then resumes after a faile
     at(60, "unplugged", { charging = 0, batt = 100 })
     at(60, "tick", { charge_now = 997 })
     store:flush()
+    makeOld(store, 2)
     store:write(function(conn)
-        conn:exec("PRAGMA user_version = 2")
-        conn:exec("DROP TABLE stretches")
         conn:exec("INSERT INTO cycles (first, last, drop_sum) VALUES (1, 2, 20)")
     end)
     local again = Store.new(path, false)
@@ -1612,7 +1833,8 @@ test("advanced: export starts private each time", function()
     Dashboard:goTo("advanced")
     local text, page = Env.paint()
     has(text, "Battery history")
-    has(text, "Save CSV files")
+    page:onNextPage() -- on a small screen
+    has(Env.paint(), "Save CSV files")
     page.def.blocks[#page.def.blocks].tap(page)
     text, page = Env.paint()
     has(text, "Save without titles")
@@ -2193,8 +2415,9 @@ end)
 test("weak spot: a database from the version before opens, and says the same", function()
     local store, path = newStore()
     local source = badNight()
+    makeOld(store, 0)
     store:write(function(conn)
-        for _, name in ipairs({ "cycles" }) do conn:exec("DROP TABLE " .. name) end
+        conn:exec("DROP TABLE cycles")
         conn:exec("DROP INDEX procs_end")
         conn:exec("DROP VIEW intervals")
         conn:exec("CREATE VIEW intervals AS SELECT 1 AS id, 'old' AS mode")
@@ -2403,17 +2626,317 @@ local function plugin(fn)
     end)
 end
 
+-- The cells of the calendar on top that are black or shaded, as "8* 9 10*".
+local function marked(page)
+    local list = {}
+    local function visit(c)
+        if c.chosen or c.shaded then list[#list + 1] = c.text .. (c.chosen and "*" or "") end
+    end
+    local at = 1
+    while true do
+        local name, value = debug.getupvalue(page.def.blocks[3].paint, at)
+        if not name then error("no calendar") end
+        if name == "rows" then
+            for _, row in ipairs(value) do for _, c in ipairs(row) do visit(c) end end
+            return table.concat(list, " ")
+        end
+        at = at + 1
+    end
+end
+
+-- A log with a reading at noon on each day from a date to today, 20 May 2026.
+local function daily(year, month, day)
+    local ts = os.time{ year = year, month = month, day = day, hour = 12 }
+    local store, at = history(ts)
+    at(0, "start")
+    while ts + DAY <= Env.now do
+        at(DAY, "tick")
+        ts = ts + DAY
+    end
+    store:flush()
+    return store
+end
+local function onDay(fn)
+    local now = Env.now
+    Env.now = os.time{ year = 2026, month = 5, day = 20, hour = 15 }
+    local ok, err = pcall(fn)
+    Env.closeAll()
+    Env.now = now
+    if not ok then error(err, 0) end
+end
+local function chooser(store, action)
+    open(store)
+    Data.records(Dashboard)
+    touch(action)
+    return select(2, Env.paint())
+end
+
+test("calendar: a range within a month, in either order, and a single day", function()
+    onDay(function()
+        local page = chooser(daily(2025, 11, 10), "Compress records")
+        has(Env.paint(), "No dates selected")
+        has(Env.paint(), "Mon\nTue\nWed\nThu\nFri\nSat\nSun\n1\n2\n3\n4\n5") -- it began on a Friday
+        same(marked(page), "")
+        has(touch("8"), "8 May 2026")
+        has(Env.paint(), "1 record. Select another day for a longer range.")
+        same(marked(page), "8*")
+        has(touch("11"), "8 May – 11 May 2026")
+        has(Env.paint(), "4 records")
+        same(marked(page), "8* 9 10 11*")
+        touch("14") -- a third choice starts again
+        has(touch("12"), "12 May – 14 May 2026")
+        same(marked(page), "12* 13 14*")
+        touch("5")
+        has(touch("5"), "5 May 2026")
+        has(Env.paint(), "1 record")
+        same(marked(page), "5*")
+        -- tomorrow can't be chosen
+        has(touch("21"), "5 May 2026")
+        same(marked(page), "5*")
+    end)
+end)
+
+test("calendar: a range across months and years, forward and back", function()
+    onDay(function()
+        local store = daily(2025, 11, 10)
+        local page = chooser(store, "Compress records")
+        touch("4")
+        page:onPrevPage()
+        has(Env.paint(), "April 2026")
+        same(marked(page), "")
+        has(Env.paint(), "Select another day")
+        has(touch("28"), "28 Apr – 4 May 2026")
+        has(Env.paint(), "7 records")
+        same(marked(page), "28* 29 30")
+        page:onNextPage()
+        same(marked(page), "1 2 3 4*")
+        -- from one year to another, by the list of months
+        touch("May 2026")
+        page:onPrevPage()
+        touch("December")
+        has(Env.paint(), "December 2025")
+        touch("30")
+        touch("December 2025")
+        page:onNextPage()
+        touch("February")
+        has(touch("2"), "30 Dec 2025 – 2 Feb 2026")
+        has(Env.paint(), "35 records")
+        same(marked(page), "1 2*")
+        page:onPrevPage()
+        has(marked(page), "1 2 3") -- all of January is between them
+        has(marked(page), "30 31")
+        same(marked(page):find("*", 1, true), nil)
+        touch("Compress")
+        has(Env.dialog.text, "30 Dec 2025 – 2 Feb 2026")
+        same(#store:query("SELECT * FROM archive"), 0)
+        Env.dialog.ok_callback()
+        has(Env.dialog.text, "Compressed 35 records")
+        same(store:query("SELECT count(*) AS n FROM samples WHERE ts BETWEEN "
+            .. os.time{ year = 2025, month = 12, day = 30, hour = 0 } .. " AND " .. os.time{ year = 2026, month = 2, day = 3, hour = 0 })[1].n, 0)
+        has(Env.paint(), "Compressed: kept, not in charts")
+        has(Env.paint(), "35")
+    end)
+end)
+
+test("calendar: the month opens a list of months, with the years to page through", function()
+    onDay(function()
+        local page = chooser(daily(2024, 11, 10), "Delete records")
+        local text = touch("May 2026")
+        has(text, "2026")
+        has(text, "January")
+        same(marked(page), "May*")
+        touch("June") -- still to come
+        same(marked(page), "May*")
+        touch("2026") -- closes it again
+        has(Env.paint(), "May 2026")
+        touch("May 2026")
+        same(page.def.forward, nil, "no year after this one")
+        page:onPrevPage()
+        has(Env.paint(), "2025")
+        same(marked(page), "")
+        page:onPrevPage()
+        has(Env.paint(), "2024")
+        same(page.def.back, nil, "no year before the first")
+        touch("October") -- before recording began
+        has(Env.paint(), "October")
+        has(touch("November"), "November 2024")
+        same(page.def.back, nil, "no month before the first")
+        touch("9")
+        has(Env.paint(), "No dates selected")
+        has(touch("10"), "10 Nov 2024")
+    end)
+end)
+
+test("calendar: an age shows where it ends, and a day chosen after it starts a new range", function()
+    onDay(function()
+        local store = daily(2025, 11, 10)
+        local page = chooser(store, "Delete records")
+        local text = touch("90 days")
+        has(text, "Before 19 Feb 2026")
+        has(text, "February 2026")
+        has(text, "101 records")
+        same(marked(page):match("%d+%*$"), "18*")
+        same(marked(page):match("^%d+ 2"), "1 2")
+        has(touch("20"), "20 Feb 2026")
+        same(marked(page), "20*")
+        has(touch("1 year"), "0 records")
+        has(Env.paint(), "November 2025")
+        touch("Delete")
+        same(Env.dialog, nil, "nothing to delete")
+        touch("Cancel")
+        has(Env.paint(), "Manage")
+    end)
+end)
+
+test("calendar: days are right where midnight is skipped or the clock changes", function()
+    for _, zone in ipairs({ "America/New_York", "America/Sao_Paulo", "Asia/Kolkata", "Pacific/Auckland" }) do
+        Env.inZone(zone, function()
+            onDay(function()
+                local page = chooser(daily(2025, 9, 1), "Compress records")
+                page:onPrevPage() page:onPrevPage()
+                has(Env.paint(), "March 2026")
+                touch("7")
+                has(touch("30"), "7 Mar – 30 Mar 2026")
+                has(Env.paint(), "24 records")
+                page:onPrevPage() page:onPrevPage() page:onPrevPage() page:onPrevPage()
+                touch("1")
+                has(touch("30"), "1 Nov – 30 Nov 2025")
+                has(Env.paint(), "30 records")
+            end)
+        end)
+    end
+end)
+
+test("records: summary, count and spans agree with what is moved", function()
+    local store = manyDays(40)
+    local sum = History.summary(store)
+    same(sum.count, store:query("SELECT (SELECT count(*) FROM samples) + (SELECT count(*) FROM procs) AS n")[1].n)
+    same(sum.archived, 0)
+    local from, to = NOW - 30*DAY, NOW - 20*DAY
+    local n = History.count(store, "compress", from, to)
+    same(History.maintain(store, "compress", from, to), n)
+    same(History.count(store, "compress", from, to), 0)
+    local after = History.summary(store)
+    same(after.archived, n)
+    same(after.count, sum.count - n)
+    same(after.from, sum.from)
+    assert(after.archived_from >= from and after.archived_to < to)
+    local parts, share = History.spans(store, sum.from, sum.to), 0
+    same(#parts, 3)
+    same(tostring(parts[1][2]) .. tostring(parts[2][2]) .. tostring(parts[3][2]), "falsetruefalse")
+    for _, p in ipairs(parts) do share = share + p[1] end
+    near(share, 1)
+    near(parts[2][1], 0.25, "a quarter of the time", 0.04)
+    -- a range that cuts blocks in two, and takes live records too
+    from, to = NOW - 25*DAY + 1234, NOW - 15*DAY + 777
+    n = History.count(store, "delete", from, to)
+    local archived = History.summary(store).archived
+    same(History.maintain(store, "delete", from, to), n)
+    after = History.summary(store)
+    same(sum.count - after.count - after.archived, n)
+    assert(after.archived < archived)
+    same(History.count(store, "delete", from, to), 0)
+    same(store:query("SELECT coalesce(sum(n), 0) AS n FROM archive")[1].n, after.archived)
+end)
+
+test("calendar: it works with the screen turned", function()
+    onDay(function()
+        Env.w, Env.h = Env.h, Env.w
+        local ok, err = pcall(function()
+            local page = chooser(daily(2025, 11, 10), "Compress records")
+            same(page.split ~= nil, true, "beside the rest")
+            touch("8")
+            touch("May 2026")
+            touch("March")
+            has(touch("30"), "30 Mar – 8 May 2026")
+        end)
+        Env.w, Env.h = Env.h, Env.w
+        if not ok then error(err, 0) end
+    end)
+end)
+
+test("records: with nothing recorded there is nothing to manage", function()
+    open((newStore()))
+    Data.records(Dashboard)
+    local text = Env.paint()
+    has(text, "On disk")
+    same(text:find("Compress records", 1, true), nil)
+    same(text:find("Delete records", 1, true), nil)
+    Env.closeAll()
+end)
+
+test("main: the Records page compresses, opens and deletes, and Settings changes each setting", function()
+    plugin(function(p, items, path)
+        same(items["Manage history"], nil)
+        local store = Store.new(path, false)
+        local start = Env.now
+        for i = 1, 100 do
+            Env.now = start + i * DAY
+            p:onCharging()
+        end
+        p:onShowBatteryLog()
+        Dashboard:goTo("advanced")
+        local _text, page = Env.paint()
+        page:onNextPage()
+        touch("Records")
+        touch("Compress records")
+        touch("30 days")
+        touch("Compress")
+        Env.dialog.ok_callback()
+        has(Env.dialog.text, "Compressed")
+        assert(History.hasArchive(store))
+        touch("Open with compressed records")
+        assert(Dashboard.store.archived)
+        has(Env.paint(), "Archive")
+        same(Analysis.firstTime(Dashboard.store), start)
+        local full = Dashboard.store
+        Data.records(Dashboard)
+        touch("Return to the ordinary view")
+        same(Dashboard.store.archived, nil)
+        same(pcall(full.query, full, "SELECT 1"), false, "the copy is gone")
+        Data.records(Dashboard)
+        touch("Delete records")
+        touch("30 days")
+        touch("Delete")
+        has(Env.dialog.text, "Permanently")
+        Env.dialog.ok_callback()
+        same(History.hasArchive(store), false)
+        assert(Analysis.firstTime(store) > start)
+
+        local saved = Env.saved.batterylog
+        Data.settings(Dashboard)
+        touch("5 min")
+        same(saved.interval, 300)
+        touch("Background processes")
+        same(saved.processes, false)
+        touch("Book titles")
+        same(saved.record_titles, true)
+        touch("Keep recording")
+        has(Env.dialog.text, "Stop recording?")
+        same(p:status().enabled, true)
+        Env.dialog.ok_callback()
+        same(p:status().enabled, false)
+        touch("Keep recording")
+        same(p:status().enabled, true)
+        touch("Remove recorded book titles")
+        Env.dialog.ok_callback()
+        has(Env.dialog.text, "titles removed")
+        Env.closeAll()
+        for _, key in ipairs({ "openLog", "stopRecording", "setProcesses" }) do same(Dashboard[key], nil, key) end
+        Env.now = start
+    end)
+end)
+
 test("main: process recording can be enabled from the dashboard", function()
-    plugin(function(p, items)
-        items["Record background processes"].callback()
-        same(items["Record background processes"].checked_func(), false)
+    plugin(function(p)
+        p:setProcesses(false)
         p:onShowBatteryLog()
         Dashboard:goTo("advanced")
         Advanced:processes()
         local text, page = Env.paint()
         has(text, "Enable process recording")
         page.def.blocks[5].tap(page)
-        same(items["Record background processes"].checked_func(), true)
+        same(Env.saved.batterylog.processes, true)
     end)
 end)
 

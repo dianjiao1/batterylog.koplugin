@@ -126,9 +126,13 @@ function Dashboard:goTo(key)
     else require("bl_advanced"):show(self) end
 end
 
+--- Drops what was worked out once for this visit: the records have changed.
+function Dashboard:forget() self.extra, self.year_rates = nil, nil end
+
 function Dashboard:tab(key, build)
     local function with_tabs(page, compact)
         local def = build(page, compact)
+        if self.store.archived then def.title = T(_("%1 · Archive"), def.title) end
         def.tabs = {}
         for i, tab in ipairs(TABS) do
             def.tabs[i] = { icon = tab.icon, text = tab.text, selected = tab.key == key,
@@ -143,8 +147,10 @@ function Dashboard:tab(key, build)
         self.main = open(with_tabs)
         -- these hold on to the page, and to the book it was opened from
         self.main.on_close = function()
-            self.setProcesses = nil
-            self.main, self.extra, self.year_rates, self.status, self.setRecording = nil, nil, nil, nil, nil
+            self.store:close()
+            self:forget()
+            self.setProcesses, self.stopRecording, self.openLog = nil, nil, nil
+            self.main, self.status, self.setRecording = nil, nil, nil
         end
     end
     return self.main
@@ -957,8 +963,14 @@ function Dashboard:overviewPage()
 end
 
 -- opts: store, prefs (a table that is kept), export_dir, device_name, now() ->
---  the current reading, status() -> { enabled, error, stopped }, setRecording(on)
+--  the current reading, status() -> { enabled, error, stopped }, setRecording(on),
+--  setProcesses(on), stopRecording(done) (asks first), setting(key) -> its value
+--  or default, removeTitles(), openLog(archived) (starts again, with or without compressed records)
 function Dashboard:show(opts)
+    if self.store and self.store ~= opts.store then
+        self.store:close()
+        self:forget()
+    end
     for key, value in pairs(opts) do self[key] = value end
     -- 0 was "All time" before 0.4
     local prefs = self.prefs

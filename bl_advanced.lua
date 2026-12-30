@@ -381,7 +381,7 @@ function Advanced:export()
                     include = not include
                     page:rebuild()
                 end },
-            Block.band(_("Files to save")),
+            Block.band(self.store.archived and _("Files including compressed records") or _("Files to save")),
             Block.row{ text = "intervals.csv", sub = _("Activity and battery drain") },
             Block.row{ text = "samples.csv", sub = _("Device readings") },
             Block.row{ text = "processes.csv", sub = _("Process names and processor time") },
@@ -421,7 +421,9 @@ function Advanced:show(dashboard)
             end },
             Block.band(_("System")),
             Block.row{ text = _("Background processes"), tap = function() self:processes() end },
-            Block.band(_("Export")),
+            Block.row{ text = _("Settings"), tap = function() require("bl_data").settings(dashboard) end },
+            Block.band(_("Data")),
+            Block.row{ text = _("Records"), tap = function() require("bl_data").records(dashboard) end },
             Block.row{ text = _("Save CSV files"), tap = function() self:export() end },
         }
         return { title = _("Advanced"), blocks = blocks }

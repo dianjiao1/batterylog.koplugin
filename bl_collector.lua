@@ -111,7 +111,26 @@ local function readWifi(row, network)
     end
 end
 
+-- Cache the radio path, never its state. Retry absent hardware occasionally
+-- because some kernels register the switch only after Bluetooth is enabled.
+local bt_paths, retry_bt
+local function switchState()
+    for _, path in ipairs(bt_paths) do
+        local state = readNumber(path)
+        if state == nil then return nil end
+        if state == 1 then return 1 end
+    end
+    return 0
+end
+
 local function readBluetooth(row, powerd)
+    local now = os.time()
+    if retry_bt and now < retry_bt and retry_bt - now <= 600 then
+        if not bt_paths then return end
+        row.bt = switchState()
+        if row.bt ~= nil then return end
+    end
+    bt_paths, retry_bt = nil, nil
     -- Kindle: ask Amazon's Bluetooth daemon
     if powerd.lipc_handle then
         local state = try(function()
@@ -122,17 +141,19 @@ local function readBluetooth(row, powerd)
             return
         end
     end
-    -- the kernel's radio switches
-    local found
+    local paths = {}
     for _, name in ipairs(listDir("/sys/class/rfkill")) do
         local dir = "/sys/class/rfkill/" .. name
-        if readLine(dir .. "/type") == "bluetooth" then
-            found = found or 0
-            if readNumber(dir .. "/state") == 1 then found = 1 end
-        end
+        if readLine(dir .. "/type") == "bluetooth" then paths[#paths + 1] = dir .. "/state" end
     end
-    if not found and #listDir("/sys/class/bluetooth") > 0 then found = 1 end
-    row.bt = found
+    if #paths > 0 then
+        bt_paths = paths
+        row.bt = switchState()
+    elseif #listDir("/sys/class/bluetooth") > 0 then
+        row.bt = 1
+        return
+    end
+    retry_bt = now + 600
 end
 
 ------------------------------------------------------------ cumulative counters
@@ -204,21 +225,24 @@ end
 --- CPU time of every process: { [pid:starttime] = { name, ticks } }
 function Collector.processes()
     local procs = {}
-    for _, pid in ipairs(listDir("/proc")) do
+    -- not listDir: /proc is long, and needs neither a list nor sorting
+    local ok, iter, obj = pcall(lfs.dir, Collector.root .. "/proc")
+    if not ok then return procs end
+    for pid in iter, obj do
         if pid:match("^%d+$") then
             local stat = readLine("/proc/" .. pid .. "/stat")
             -- "pid (name) state ...": the name may itself hold spaces and brackets
             local name, rest
             if stat then name, rest = stat:match("^%d+ %((.*)%) (.*)$") end
             if name then
-                local f = {}
+                -- Count from state (field 3). Only utime, stime and starttime matter.
+                local i, ticks, start = 0, 0, nil
                 for field in rest:gmatch("%S+") do
-                    f[#f + 1] = field
-                    if #f == 20 then break end
+                    i = i + 1
+                    if i == 12 or i == 13 then ticks = ticks + (tonumber(field) or 0)
+                    elseif i == 20 then start = field break end
                 end
-                -- f[1] is field 3 (state): utime 14, stime 15, starttime 22
-                local ticks = (tonumber(f[12]) or 0) + (tonumber(f[13]) or 0)
-                procs[pid .. ":" .. (f[20] or "")] = { name = name, ticks = ticks }
+                if start then procs[pid .. ":" .. start] = { name = name, ticks = ticks } end
             end
         end
     end
@@ -255,6 +279,6 @@ function Collector.processDelta(before, after, keep)
     return list
 end
 
-function Collector.reset() battery_dir = nil end
+function Collector.reset() battery_dir, bt_paths, retry_bt = nil, nil, nil end
 
 return Collector

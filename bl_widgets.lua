@@ -2,6 +2,7 @@ local Draw = require("bl_draw")
 local Cells = require("bl_cells")
 local PAD, each, tapCell = Cells.PAD, Cells.each, Cells.tapCell
 local px, mm = Draw.px, Draw.mm
+local _ = require("bl_gettext")
 local TextBoxWidget = require("ui/widget/textboxwidget")
 
 -- A block has height(width) and paint(bb, x, y, w, h, page), and may have
@@ -152,7 +153,8 @@ end
 
 --- One line of a list: text, sub (smaller, below), right (a caption), value
 -- (plain text) or figure and unit, mark (a warning), tap, button (what a tap
--- does at once, in a box; without it a tap opens something, and a chevron says so)
+-- does at once, in a box; without it a tap opens something, and a chevron says so),
+-- switch (true or false: Off and On in joined boxes, and a tap changes it)
 -- fill(r), if given, adds the texts when the row is first painted: for long lists.
 function Block.row(r)
     return {
@@ -166,7 +168,17 @@ function Block.row(r)
             local left, right = x + px(PAD), x + w - px(PAD)
             local middle = y + math.floor(h / 2)
             local base = middle + px(r.sub and -3 or 6)
-            if r.button then
+            if r.switch ~= nil then
+                local half, box_h = px(46), px(34)
+                local box, top = right - 2 * half, middle - math.floor(box_h / 2)
+                bb:paintBorder(box, top, 2 * half, box_h, px(1), Draw.ink)
+                bb:paintRect(r.switch and box + half or box, top, half, box_h, Draw.ink)
+                for i, word in ipairs({ _("Off"), _("On") }) do
+                    Draw.text(bb, box + math.floor((i - 0.5) * half), middle + px(5), word,
+                        { base = true, face = "small", align = "center", color = r.switch == (i == 2) and Draw.paper or nil })
+                end
+                right = box - px(12)
+            elseif r.button then
                 local box_w = Draw.measure(r.button, { face = "small" }).w + px(28)
                 local box_h = math.min(h - px(12), px(40))
                 bb:paintBorder(right - box_w, middle - math.floor(box_h / 2), box_w, box_h, px(1), Draw.ink)
@@ -210,8 +222,8 @@ end
 --- Choices in joined boxes, the one in force solid black: { { text, selected, tap } }.
 -- One without a tap is not available. With a label (at the left) and join (more
 -- of them below), they are an option. One with list opens a list, and has an
--- arrow down; short is its text where the full one doesn't fit.
-function Block.segments(cells, label, join)
+-- arrow down; short is its text where the full one doesn't fit. rule: a line below.
+function Block.segments(cells, label, join, rule)
     local function area(w)
         local left = px(PAD) + (label and math.floor(w * 0.2) or 0)
         return left, w - left - px(PAD)
@@ -220,6 +232,7 @@ function Block.segments(cells, label, join)
         height = function() return math.max(px(54), mm(7.5) + px(16)) - (join and px(8) or 0) end,
         paint = function(bb, x, y, w, h)
             local left_edge, inner = area(w)
+            if rule then Draw.across(bb, x, y + h - px(1), w) end
             y, h = y + px(8), h - px(join and 8 or 16)
             if label then
                 Draw.text(bb, x + px(PAD), y + math.floor(h / 2) + px(6), label, { base = true, max = left_edge - px(PAD) - px(8) })
@@ -247,7 +260,8 @@ function Block.segments(cells, label, join)
     }
 end
 
---- Steps back and forward, with where you are between them: text, prev, next
+--- Steps back and forward, with where you are between them: text, prev, next,
+-- list (what a tap on the text opens; an arrow beside it says so), open (it is open)
 function Block.pager(p)
     return {
         height = function() return math.max(px(46), mm(8)) end,
@@ -257,15 +271,52 @@ function Block.pager(p)
             Draw.icon(bb, x + w - math.floor(cell / 2), middle, p.next and "caret-right" or "caret-right-off")
             Draw.down(bb, x + cell, y, h)
             Draw.down(bb, x + w - cell, y, h)
-            Draw.text(bb, x + math.floor(w / 2), middle + px(6), p.text,
-                { base = true, align = "center", max = w - 2 * cell - px(16) })
+            local center = x + math.floor(w / 2) - (p.list and px(11) or 0)
+            local text_w = Draw.text(bb, center, middle + px(6), p.text,
+                { base = true, align = "center", max = w - 2 * cell - px(p.list and 60 or 16) }).w
+            if p.list then Draw.icon(bb, center + math.ceil(text_w / 2) + px(15), middle, p.open and "caret-up" or "caret-down", 18) end
             Draw.across(bb, x, y, w)
             Draw.across(bb, x, y + h - px(1), w)
         end,
         tap = function(page, tx, _y, w)
             if tx < w / 3 then
                 if p.prev then p.prev(page) end
-            elseif tx > w * 2 / 3 and p.next then p.next(page) end
+            elseif tx > w * 2 / 3 then
+                if p.next then p.next(page) end
+            elseif p.list then p.list(page) end
+        end,
+    }
+end
+
+--- Rows of equal cells to choose from, such as the days of a month: { { text,
+-- chosen (black), shaded, tap } }, and {} for an empty one. head: a word above
+-- each column. It is always equally high, however many rows there are.
+function Block.grid(rows, head)
+    local head_h = head and px(30) or px(8)
+    local function rowHeight(h) return math.floor((h - head_h - px(8)) / #rows) end
+    return {
+        height = function() return px(38) + 6 * math.max(px(40), mm(7.5)) end,
+        paint = function(bb, x, y, w, h)
+            local left_edge, inner, row_h = x + px(PAD), w - 2 * px(PAD), rowHeight(h)
+            each(head or {}, inner, function(text, left, cell_w)
+                Draw.text(bb, left_edge + left + math.floor(cell_w / 2), y + px(21), text, { base = true, face = "small", align = "center" })
+            end)
+            for i, row in ipairs(rows) do
+                local top = y + head_h + (i - 1) * row_h
+                each(row, inner, function(c, left, cell_w)
+                    if not c.text then return end
+                    if c.chosen or c.shaded then
+                        bb:paintRect(left_edge + left, top, cell_w, row_h, c.chosen and Draw.ink or Draw.band)
+                    end
+                    Draw.text(bb, left_edge + left + math.floor(cell_w / 2), top + math.floor(row_h / 2) + px(6), c.text,
+                        { base = true, align = "center", color = c.chosen and Draw.paper or not c.tap and Draw.off or nil })
+                end)
+            end
+            Draw.across(bb, x, y + h - px(1), w)
+        end,
+        tap = function(page, tx, ty, w, h)
+            local row = rows[math.floor((ty - head_h) / rowHeight(h)) + 1]
+            if row then tapCell(row, px(PAD))(page, tx, ty, w) end
         end,
     }
 end
