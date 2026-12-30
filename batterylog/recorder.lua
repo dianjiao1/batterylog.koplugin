@@ -6,6 +6,7 @@ Recorder.__index = Recorder
 
 local PROC_EVERY = 15 * 60 -- seconds between process snapshots while awake
 local MERGE_WITHIN = 5     -- quick changes (dragging the light slider) make one row
+local GAUGE_DELAY = 0.5 -- seconds before the Kobo battery driver refreshes after resume
 local FLUSH_ROWS = 10
 local KEEP_PROCS = 12
 local MAX_ROWS = 500       -- kept in memory while the database can't be written
@@ -88,17 +89,23 @@ function Recorder:sample(reason)
     end
 
     local device, prev = self.env.device, self.prev
-    local standby = device.total_standby_time or 0
+    local standby = device.total_standby_time
+    if device.canStandby and not device:canStandby() then standby = nil end
     local suspend = device.total_suspend_time or 0
     if prev.seen and reason ~= "start" then
         row.page_turns, row.inputs = self.page_turns, self.inputs
-        row.standby_s = self.to_s(standby - prev.standby)
+        if standby and prev.standby then row.standby_s = self.to_s(standby - prev.standby) end
         row.suspend_s = self.to_s(suspend - prev.suspend)
         row.cpu_s = delta(row.cpu_total, prev.cpu)
         row.rx_bytes = delta(row.rx_total, prev.rx)
         row.tx_bytes = delta(row.tx_total, prev.tx)
     end
-    self.prev = { seen = true, standby = standby, suspend = suspend,
+    -- A light or Wi-Fi event may arrive before the Kobo gauge refreshes.
+    -- Keep the first settled reading when the one-shot wake check merges.
+    if self.store.delayed_gauge and prev.resume_up and up - prev.resume_up < GAUGE_DELAY then
+        row.pending_gauge = prev.resume_up
+    end
+    self.prev = { seen = true, resume_up = reason == "resume" and up, standby = standby, suspend = suspend,
                   cpu = row.cpu_total, rx = row.rx_total, tx = row.tx_total }
     self.page_turns, self.inputs = 0, 0
 
@@ -112,8 +119,17 @@ function Recorder:sample(reason)
     local last = rows[#rows]
     if last and MERGEABLE[reason] and MERGEABLE[last.reason] and last.mode == row.mode
        and up >= last.up and up - last.up < MERGE_WITHIN then -- "up" can go back: see poll
-        -- keep when it started and the battery then; take the newer state
-        for _, k in ipairs({ "ts", "up", "batt", "charge_now" }) do row[k] = last[k] end
+        -- Normally the first battery reading wins. Only replace a stale
+        -- wake reading if the same gauge has supplied a complete update.
+        local elapsed = last.pending_gauge and up - last.pending_gauge
+        local settled = elapsed and elapsed >= GAUGE_DELAY and elapsed <= MERGE_WITHIN
+            and row.batt and row.charge_now and row.charge_now > 0 and row.charge_full
+            and row.charge_full == last.charge_full and last.charging == 0 and row.charging == 0
+        if not settled then
+            row.batt, row.charge_now = last.batt, last.charge_now
+            row.pending_gauge = last.pending_gauge
+        end
+        row.ts, row.up = last.ts, last.up
         for _, k in ipairs({ "page_turns", "inputs", "standby_s", "suspend_s",
                              "cpu_s", "rx_bytes", "tx_bytes" }) do
             if row[k] or last[k] then row[k] = (row[k] or 0) + (last[k] or 0) end

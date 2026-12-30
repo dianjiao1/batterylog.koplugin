@@ -58,6 +58,20 @@ total drop must agree with the fall in percentage to within 2 percentage points 
 larger, and a gauge that hasn't moved while the percentage has is taken to be stuck. Otherwise it uses the whole
 percentage. If the two drift apart or catch up, the choice can change for the whole stretch.
 
+**Delayed Kobo gauge.** MediaTek Kobos can report the old charge at wake. When the next sample is a screen,
+light, Wi-Fi or input update within five seconds, the intervals view uses its charge and percentage on both
+sides of the wake boundary. This counts the short wake-up cost with sleep. It preserves the total drop, times
+and activity counters. It requires three consecutive readings off charge, with the same positive capacity,
+positive charge readings and no rise in the whole percentage. The finer charge can move in either direction.
+The same view applies to older records and to a copy opened with compressed records. Stored samples stay intact.
+
+If a light or Wi-Fi event arrives in the first half second, the recorder can take the battery reading from
+a later merged event, including the existing three-second check. No extra timer runs.
+
+**Standby.** Live measurements shows the current KOReader capability and autostandby setting. A missing or
+unsupported counter leaves standby time blank in new records. Older zeros cannot tell us whether standby
+was enabled. Standby between inputs is separate from sleep.
+
 **What light and Wi-Fi add.** The plugin compares like with like over the last 60 days: bright and dim reading with
 Wi-Fi in the same state, then Wi-Fi on and off at the same light. It needs about 2 hours of reading on each side.
 This is the sentence at the top of *Causes*. The bars below it are plain averages, so the two can differ.

@@ -96,7 +96,35 @@ local USE_GAUGE = [[CASE WHEN a.charge_now > 0 THEN COALESCE((
     WHERE first <= a.id ORDER BY first DESC LIMIT 1
 ), 0) ELSE 0 END]]
 
-local INTERVALS = [[
+-- On MediaTek Kobos the driver can still report the pre-sleep charge at
+-- resume. Both adjacent intervals must use the same boundary, even when a
+-- query selects just one of them. Look up the same three consecutive samples
+-- from either side. Leave gaps, charger transitions and suspect gauges alone.
+local WAKE_JOIN = [[
+LEFT JOIN samples settled ON settled.id = CASE
+    WHEN b.reason = 'resume' THEN b.id + 1
+    WHEN a.reason = 'resume' THEN b.id END
+AND settled.reason IN ('screen','wifi','frontlight','tick')
+AND settled.mode = 'awake' AND settled.charging = 0
+AND EXISTS (
+    SELECT 1 FROM samples r JOIN samples p ON p.id = r.id - 1
+    WHERE r.id = settled.id - 1 AND r.reason = 'resume' AND r.mode = 'awake'
+      AND p.mode = 'sleep' AND p.up < r.up AND settled.up - r.up BETWEEN 0 AND 5
+      AND p.charging = 0 AND r.charging = 0 AND p.batt >= r.batt AND r.batt >= settled.batt
+      AND p.charge_full > 0 AND p.charge_full = r.charge_full AND r.charge_full = settled.charge_full
+      AND p.charge_now > 0 AND r.charge_now > 0 AND settled.charge_now > 0
+)]]
+
+local function intervalView(delayed_gauge)
+    local start, finish, charge = "a.batt", "b.batt", "a.charge_now - b.charge_now"
+    if delayed_gauge then
+        -- The short awake interval keeps its time and counters, with zero
+        -- drop. The preceding sleep ends at the settled reading.
+        start = "CASE WHEN settled.id = b.id THEN b.batt ELSE a.batt END"
+        finish = "COALESCE(settled.batt, b.batt)"
+        charge = "CASE WHEN settled.id = b.id THEN 0 ELSE a.charge_now - COALESCE(settled.charge_now, b.charge_now) END"
+    end
+    return [[
 CREATE VIEW intervals AS
 SELECT
     a.id AS id,
@@ -108,22 +136,24 @@ SELECT
                       AND c.reason = 'exit' AND abs(a.ts - c.ts) <= 10) THEN 'closed'
          ELSE 'unknown' END AS mode,
     ]] .. CHARGING .. [[ AS charging,
-    a.batt AS batt_start,
-    b.batt AS batt_end,
+    ]] .. start .. [[ AS batt_start,
+    ]] .. finish .. [[ AS batt_end,
     CASE WHEN ]] .. USE_GAUGE .. [[
-         THEN (a.charge_now - b.charge_now) * 100.0 / a.charge_full
-         ELSE a.batt - b.batt END AS drop_pct,
+         THEN (]] .. charge .. [[) * 100.0 / a.charge_full
+         ELSE ]] .. start .. [[ - ]] .. finish .. [[ END AS drop_pct,
     a.context, a.top, a.doc_type, a.book,
     a.fl_on, a.fl, a.fl_max, a.fl_pct, a.warmth, a.night, a.rotation,
     a.wifi, a.bt, a.ssh, a.temp, a.current_now, a.voltage_now,
     a.load1, a.mem_kb, a.governor,
     b.page_turns, b.inputs, b.standby_s, b.suspend_s, b.cpu_s, b.rx_bytes, b.tx_bytes,
     ]] .. USE_GAUGE .. [[ AS used_gauge, a.charge_full
-FROM samples a JOIN samples b ON b.id = a.id + 1]]
+FROM samples a JOIN samples b ON b.id = a.id + 1]] .. (delayed_gauge and "\n" .. WAKE_JOIN or "")
+end
 
 --- on_damaged(), if given, is called when a damaged file was set aside.
-function Store.new(path, use_wal, on_damaged)
-    return setmetatable({ path = path, use_wal = use_wal, on_damaged = on_damaged, samples = {}, procs = {} }, Store)
+function Store.new(path, use_wal, on_damaged, delayed_gauge)
+    return setmetatable({ path = path, use_wal = use_wal, on_damaged = on_damaged,
+                          delayed_gauge = delayed_gauge, samples = {}, procs = {} }, Store)
 end
 
 -- A damaged file can't be written again, so recording would stop for good. If
@@ -187,9 +217,10 @@ function Store:prepare(conn)
         conn:exec("CREATE INDEX IF NOT EXISTS samples_ts ON samples (ts)")
         conn:exec("CREATE INDEX IF NOT EXISTS procs_end ON procs (end_ts)")
         -- only written when it changed, not at every start
-        if conn:rowexec("SELECT sql FROM sqlite_master WHERE type = 'view' AND name = 'intervals'") ~= INTERVALS then
+        local intervals = intervalView(self.delayed_gauge)
+        if conn:rowexec("SELECT sql FROM sqlite_master WHERE type = 'view' AND name = 'intervals'") ~= intervals then
             conn:exec("DROP VIEW IF EXISTS intervals")
-            conn:exec(INTERVALS)
+            conn:exec(intervals)
             conn:exec("DELETE FROM cycles") -- worked out from the old one
         end
         conn:exec("COMMIT")

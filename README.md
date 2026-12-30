@@ -93,6 +93,8 @@ The battery lost 16% instead of about 1%. Once you have opened that sleep, the w
 
 **Asleep** lists the past year's sleeps of an hour or more, except while charging. Sort it by date or by how much
 each one cost. Tap **Unusual** or the **More than usual** count to see just the outliers.
+On MediaTek Kobos, the battery gauge may update a few seconds after waking. Battery log uses the first
+eligible reading within five seconds to estimate what sleep cost, including for older records.
 The sleep details show CPU time to help identify busy processes. CPU time cannot tell you the exact battery use of a process.
 
 ### "How much does the light cost? And Wi-Fi?"
@@ -150,7 +152,11 @@ from that controller and can differ from the charging sessions Battery log has s
 <img src="screenshots/health.png" width="260" alt="Battery health with 90% capacity retained, 238 hardware cycles and six months of capacity estimates">
 
 **Live measurements** shows voltage, current, power and temperature where available. Choose **Refresh readings**
-for a new snapshot. **Device report** previews the battery path and raw readings you can save to
+for a new snapshot. **Autostandby** shows whether KOReader can put the reader into a low-power state
+between taps. **Unsupported** means KOReader lacks this feature on the device. **Disabled** means it is
+switched off. **Enabled** means it is configured, though Wi-Fi can still prevent standby.
+
+**Device report** previews the battery path and raw readings you can save to
 `koreader/batterylog/batterylog-device.txt` when reporting a problem. Each save replaces the previous report.
 It leaves out serial numbers, book titles and activity history.
 

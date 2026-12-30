@@ -119,6 +119,15 @@ local function battery(info)
         row(_("Temperature"), info.temp and string.format("%.1f °C", info.temp))
 end
 
+local function standby()
+    local device = require("device")
+    if not device.canStandby or not device:canStandby() then return _("Unsupported") end
+    local disabled = G_reader_settings:readSetting("plugins_disabled")
+    local timeout = G_reader_settings:readSetting("auto_standby_timeout_seconds", -1)
+    if (disabled and disabled.autosuspend) or timeout <= 0 then return _("Disabled") end
+    return _("Enabled")
+end
+
 local function live(dir)
     return open(function()
         local info = Collector.batteryInfo()
@@ -127,6 +136,7 @@ local function live(dir)
         return { title = _("Live measurements"), blocks = {
             Block.band(_("Right now"), Text.time(info.ts)), level, temp,
             row(_("Remaining charge"), info.charge_now and info.charge_now >= 0 and mah(info.charge_now / 1000)),
+            row(_("Autostandby"), standby()),
             Block.band(_("Electrical readings")),
             row(_("Voltage"), volts(v)),
             row(_("Current"), milliamps(a)),

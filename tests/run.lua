@@ -462,6 +462,7 @@ test("recorder: after waking it is in use again, and each count starts anew", fu
     local store = newStore()
     local r = newRecorder(store)
     local device = r.recorder.env.device
+    device.total_standby_time = 0
     r.go(0, "start")
     r.recorder.page_turns = 7
     device.total_standby_time = 40
@@ -602,6 +603,119 @@ test("store: deleted while KOReader runs, the file is made again", function()
 end)
 
 local History = require("batterylog/history")
+
+test("Kobo wake: old and compressed records move the gauge correction without changing samples", function()
+    local old, at, row, path = history()
+    at(0, "suspend", { mode = "sleep", batt = 80, charge_full = 2000000, charge_now = 1600000 })
+    at(7200, "resume", { mode = "awake", charge_now = 1599000 })
+    local cut = row.ts
+    at(2, "wifi", { batt = 79, charge_now = 1580000, cpu_s = 1 })
+    at(120, "tick", { charge_now = 1579000 })
+    near(old:query("SELECT drop_pct FROM intervals WHERE id=1")[1].drop_pct, .05)
+    local store = Store.new(path, false, nil, true)
+    local function verify(db)
+        local rows = db:query("SELECT * FROM intervals ORDER BY id")
+        near(rows[1].drop_pct, 1)
+        same(rows[1].secs, 7200)
+        same(rows[1].batt_end, 79)
+        same(rows[2].batt_start, 79)
+        same(rows[2].drop_pct, 0)
+        same(rows[2].cpu_s, 1)
+        near(Analysis.sleeps(db, NOW - 11 * DAY)[1].drop, 1)
+        near(rows[3].drop_pct, .05)
+        same(db:query("SELECT charge_now FROM samples WHERE id=2")[1].charge_now, 1599000)
+    end
+    verify(store)
+    History.maintain(store, "compress", 0, cut)
+    local full = History.withArchive(store)
+    verify(full)
+    full:close()
+end)
+
+test("Kobo wake: signed corrections require an uninterrupted discharge and a prompt reading", function()
+    local function drop(reason, delay, fields)
+        local store, at = history()
+        store.delayed_gauge = true
+        at(0, "suspend", { mode = "sleep", batt = 60, charge_full = 1000000, charge_now = 600000 })
+        at(3600, "resume", { mode = "awake" })
+        store:flush()
+        at(delay, reason, fields)
+        return store:query("SELECT drop_pct FROM intervals WHERE id=1")[1].drop_pct
+    end
+    near(drop("screen", 3, { charge_now = 602000 }), -.2)
+    same(drop("wifi", 8, { charge_now = 590000 }), 0)
+    same(drop("screen", 2, { charge_now = 590000, charging = 1 }), 0)
+    same(drop("charging", 1, { charging = 1, batt = 59 }), 0)
+    same(drop("suspend", 2, { charge_now = 590000, mode = "sleep" }), 0)
+    same(drop("start", 1, { charge_now = 590000 }), 0)
+    same(drop("screen", 2, { charge_now = 590000, charge_full = 990000, batt = 59 }), 0)
+end)
+
+test("Kobo wake: a missing second reading cannot replace a valid one", function()
+    local store = newStore()
+    store.delayed_gauge = true
+    local r = newRecorder(store)
+    r.go(0, "suspend")
+    r.go(7200, "resume")
+    r.go(.1, "wifi")
+    r.batt = nil
+    r.go(2.9, "screen")
+    same(store:query("SELECT batt FROM samples ORDER BY id DESC LIMIT 1")[1].batt, 80)
+end)
+
+test("Kobo wake: an early light event cannot hide the settled reading", function()
+    local store = newStore()
+    store.delayed_gauge = true
+    local r = newRecorder(store)
+    r.recorder.collector.read = function()
+        return { batt = r.batt, charging = 0, charge_now = r.batt * 10000, charge_full = 1000000 }
+    end
+    r.go(0, "suspend")
+    r.go(7200, "resume")
+    r.go(.1, "frontlight")
+    r.batt = 78
+    r.go(2.9, "screen")
+    same(store:query("SELECT drop_pct FROM intervals WHERE mode='sleep'")[1].drop_pct, 2)
+end)
+
+test("standby: unsupported and missing counters do not masquerade as measured zero", function()
+    local store = newStore()
+    local r = newRecorder(store)
+    local device = r.recorder.env.device
+    device.canStandby = function() return false end
+    device.total_standby_time = 0
+    r.go(0, "start")
+    r.go(10, "tick")
+    device.canStandby = function() return true end
+    device.total_standby_time = nil
+    r.go(10, "tick")
+    device.total_standby_time = 0
+    r.go(10, "tick")
+    r.go(10, "tick")
+    local rows = store:query("SELECT standby_s FROM intervals ORDER BY id")
+    same(rows[1].standby_s, nil)
+    same(rows[2].standby_s, nil)
+    same(rows[3].standby_s, nil)
+    same(rows[4].standby_s, 0)
+end)
+
+test("standby: live measurements distinguish disabled, unsupported and enabled", function()
+    local device = require("device")
+    local original, timeout = device.canStandby, Env.saved.auto_standby_timeout_seconds
+    local disabled = Env.saved.plugins_disabled
+    for _, case in ipairs({ { false, 10, "Unsupported" }, { true, -1, "Disabled" },
+                            { true, 10, "Enabled" }, { true, 10, "Disabled", true } }) do
+        Env.saved.plugins_disabled = { autosuspend = case[4] }
+        device.canStandby = function() return case[1] end
+        Env.saved.auto_standby_timeout_seconds = case[2]
+        require("batterylog/health").show(newStore(), "")
+        has(touch("Live measurements"), case[3])
+        Env.closeAll()
+    end
+    device.canStandby, Env.saved.auto_standby_timeout_seconds = original, timeout
+    Env.saved.plugins_disabled = disabled
+end)
+
 
 test("history: compression preserves full CSV, cycle and page data through a restart", function()
     local store = manyDays(20)

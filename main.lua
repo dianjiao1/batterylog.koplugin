@@ -104,7 +104,7 @@ local store -- keeps rows that couldn't be written yet, also while recording is 
 
 local function getStore()
     store = store or Store.new(DataStorage:getSettingsDir() .. "/batterylog.sqlite3", Device:canUseWAL(),
-        function() settings().damaged = true end) -- to say so when Battery log is next opened
+        function() settings().damaged = true end, Device:isKobo() and Device.isMTK and Device:isMTK())
     return store
 end
 

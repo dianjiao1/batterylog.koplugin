@@ -33,7 +33,7 @@ end
 -- build a private SQLite snapshot once. Closing it removes the temporary file.
 function History.withArchive(store)
     store:flush()
-    local snapshot = Store.new("", false)
+    local snapshot = Store.new("", false, nil, store.delayed_gauge)
     local db = snapshot:open()
     local ok, err = pcall(function()
         db:exec("PRAGMA cache_size=-512")
