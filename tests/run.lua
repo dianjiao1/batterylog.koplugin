@@ -3359,6 +3359,101 @@ test("scale: a year's chart is drawn from far fewer pieces than were recorded", 
     if not ok then error(err, 0) end
 end)
 
+test("activity: nested CPU, pending callbacks, cancellation and teardown", function()
+    local Activity = require("batterylog/activity")
+    local now = 0
+    local function call(box, ...) return box.f(...) end
+    local mt = { __call = call }
+    local box = setmetatable({ context = { name = "reader" }, fname = "onPageUpdate" }, mt)
+    local ui = { _task_queue = {} }
+    function ui:schedule(at, action, ...)
+        table.insert(self._task_queue, { action = action, args = {...} })
+    end
+    function ui:unschedule(action)
+        local removed = false
+        for i = #self._task_queue, 1, -1 do
+            if self._task_queue[i].action == action then table.remove(self._task_queue, i) removed = true end
+        end
+        return removed
+    end
+    local schedule, unschedule = ui.schedule, ui.unschedule
+    local cb = loadstring("return function(f, ...) return f(...) end", "@plugins/light.koplugin/test.lua")()
+    ui:schedule(1, cb)
+    assert(not Activity.start(ui, {}, false))
+    same(ui.schedule, schedule)
+    local s = assert(Activity.start(ui, box, function() return now end))
+    ui:schedule(2, cb)
+    assert(ui:unschedule(cb))
+    same(#ui._task_queue, 0)
+    ui:schedule(3, cb, 42)
+    local task = ui._task_queue[1]
+    same(task.args[1], 42)
+    box.f = function(...)
+        now = now + 5
+        return task.action(function(...) now = now + 2 return ... end, ...)
+    end
+    local a, b, c = box(1, nil, 3)
+    same(a, 1) same(b, nil) same(c, 3)
+    same(s.stats.reader.cpu, 5)
+    same(s.stats.light.cpu, 2)
+    same(s.stats.light.callbacks, 1)
+    local ok, err = pcall(task.action, function() error("original", 0) end)
+    same(ok, false) same(err, "original")
+    s.stop()
+    same(mt.__call, call) same(ui.schedule, schedule) same(ui.unschedule, unschedule)
+    same(task.action, cb)
+    box()
+    same(s.stats.reader.events, 1)
+    same(s.stats.light.callbacks, 2)
+    local second = assert(Activity.start(ui, box, function() error("clock") end))
+    same(box(42), 42)
+    same(second.timed, false)
+    same(second.stats.reader.events, 1)
+    second.stop()
+end)
+
+test("activity: start, refresh, stop and review in memory", function()
+    local ui = require("ui/uimanager")
+    local loader, schedule, queue = package.loaded.pluginloader, ui.schedule, ui._task_queue
+    local handler = setmetatable({ fname = "onPageUpdate", context = { name = "light" } },
+        { __call = function() return true end })
+    package.loaded.pluginloader = { loaded_plugins = { batterylog = { onPageUpdate = handler } } }
+    ui.schedule, ui._task_queue = function() end, {}
+    open(newStore())
+    Dashboard:goTo("advanced")
+    has(touch("Plugin activity"), "Start measuring")
+    local activity = require("batterylog/activity")
+    local start = activity.start
+    activity.start = function(manager, box) return start(manager, box, false) end
+    has(touch("Start measuring"), "Stop measuring")
+    assert(handler())
+    local counts = touch("Refresh")
+    has(counts, "light")
+    has(counts, "CPU timing unavailable")
+    has(touch("Stop measuring"), "Events 1")
+    assert(handler())
+    require("batterylog/plugins").show()
+    has(Env.paint(), "Events 1")
+    has(touch("Clear results"), "Start measuring")
+    local times = { 0, 0, 1000000, 2000000, 5000000 }
+    activity.start = function(manager, box)
+        return start(manager, box, function() return table.remove(times, 1) end)
+    end
+    touch("Start measuring")
+    activity.start = start
+    assert(handler())
+    handler.context.name = "search"
+    assert(handler())
+    local shares = touch("Stop measuring")
+    has(shares, "75.0")
+    has(shares, "25.0")
+    has(shares, "3.00 ms")
+    assert(shares:find("search") < shares:find("light"))
+    touch("Clear results")
+    package.loaded.pluginloader, ui.schedule, ui._task_queue = loader, schedule, queue
+    Env.closeAll()
+end)
+
 ------------------------------------------------------------ run
 
 local failed, ran, began = 0, 0, os.clock()

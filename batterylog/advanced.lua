@@ -423,6 +423,7 @@ function Advanced:show(dashboard)
                     self.prefs.rate_days or 30)
             end },
             Block.band(_("System")),
+            Block.row{ text = _("Plugin activity"), tap = function() require("batterylog/plugins").show() end },
             Block.row{ text = _("Background processes"), tap = function() self:processes() end },
             Block.row{ text = _("Settings"), tap = function() require("batterylog/data").settings(dashboard) end },
             Block.band(_("Data")),

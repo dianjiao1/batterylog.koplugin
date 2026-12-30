@@ -111,6 +111,24 @@ next sample.
 **Bluetooth.** The plugin asks the Kindle's Bluetooth service or reads the kernel's radio switches. Neither has been
 checked on a device.
 
+## Plugin activity
+
+Measurement starts only on request. It keeps session start and stop times and three totals per plugin
+in memory (events, callbacks and CPU nanoseconds). There is no polling. Stopping restores KOReader's
+handlers and queued actions. Opening the page or tapping Refresh takes a snapshot.
+
+KOReader wraps plugin event handlers in a shared sandbox. Time calls through that sandbox, including
+direct input events. For newly scheduled functions, use the defining .koplugin directory to identify
+the plugin. Weak caches let completed callbacks go. Cancellation checks both the wrapped function and
+the original because the same action may already have been queued before the session.
+
+On Linux, read the calling thread's CPU clock before and after each call. Subtract nested measured
+calls so they count once. Work in core functions called synchronously is included. Other work outside
+these calls, including background processes and previously queued callbacks, is missed. Timing overhead
+can matter for very short calls. If the clock fails, hide CPU results for the entire session.
+The denominator is the sum of these measured CPU times. This cannot attribute energy used by the
+display, radios or time spent awake.
+
 ## The database
 
 `koreader/settings/batterylog.sqlite3` holds the samples and the processes. The `intervals` view pairs up the samples,

@@ -171,6 +171,17 @@ To compare battery use per hour of reading, open **Overview → ⋯ → Reading 
 30 days. Use the arrows to see six earlier periods. A brighter light or a change in reading habits can also
 raise the rate, so a rise alone doesn't show battery wear.
 
+### Which plugins are busy while I read?
+
+Open **Advanced → Plugin activity → Start measuring**. Read normally, then return to **Plugin activity**
+and tap **Stop measuring**. **Refresh** updates the list while measurement continues. Starting another
+session replaces the results. They disappear when KOReader restarts.
+
+A share of 30% means the plugin accounted for 30% of the CPU time measured across plugin events and
+scheduled callbacks. It doesn't tell you how much battery it used. For example, a plugin can keep Wi-Fi
+on while using very little CPU. Devices without a supported CPU clock show call counts only.
+Measurement adds work, so use it for short comparisons.
+
 ### "I have my own question"
 
 **Advanced → Explore** lets you ask it. Group your records by one or two things, such as light, Wi-Fi, book
