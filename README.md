@@ -144,16 +144,19 @@ costs more, and the page points to that one bad night.
 
 ### "Is my battery wearing out?"
 
-Open **Advanced → Battery health** to see how much of its original capacity your battery can still hold.
+Open **Advanced → Battery health** to see how much of its original capacity the battery chip thinks it can still hold.
 For example, 90% means a full charge holds about nine tenths of the design capacity. Your current charge
 level can still reach 100%. A dash means the device didn't supply a reading.
 
 Tap a month on the chart to see its median full capacity. The chart covers the current month and the previous
 five. Its scale starts at zero and shows the percentage of design capacity, or mAh if the device doesn't
-report design capacity. Small changes can reflect temperature or a new estimate from the battery controller. Hardware cycles come
-from that controller and can differ from the charging sessions Battery log has seen.
+report design capacity. Small changes can reflect temperature or a new estimate from the battery chip. The cycles are the
+chip's count too, and can differ from the charging sessions Battery log has seen.
 
-<img src="screenshots/health.png" width="260" alt="Battery health with 90% capacity retained, 238 hardware cycles and six months of capacity estimates">
+The chip can lose its history, for example if the battery runs flat. An old battery then looks new. The page says so
+when the estimate is close to 100% and the count is very low, which is also what a new battery shows.
+
+<img src="screenshots/health.png" width="260" alt="Battery health with a chip estimate of 90%, 238 cycles and six months of capacity estimates">
 
 **Live measurements** shows voltage, current, power and temperature where available. Choose **Refresh readings**
 for a new snapshot. **Autostandby** shows whether KOReader can put the reader into a low-power state

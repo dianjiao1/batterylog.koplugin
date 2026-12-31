@@ -78,6 +78,11 @@ but its design capacity in µAh. The records and exports keep what the device sa
 *Battery health* tells the units apart by the size of each reading: a capacity or voltage below 100,000 can't be in
 the smaller unit.
 
+**The chip's own figures.** Capacity and cycles in *Battery health* come from the battery chip, which can lose both
+when it loses power and then start again from the design capacity. A Kindle Oasis a few years old reported 100% and 5
+cycles. The page therefore calls them the chip's, and adds a warning from 95% with fewer than 20 cycles. It says "may",
+because a new battery looks the same.
+
 **Delayed Kobo gauge.** MediaTek Kobos can report the old charge at wake. When the next sample is a screen,
 light, Wi-Fi or input update within five seconds, the intervals view uses its charge and percentage on both
 sides of the wake boundary. This counts the short wake-up cost with sleep. It preserves the total drop, times

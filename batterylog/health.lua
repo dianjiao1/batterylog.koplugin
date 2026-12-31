@@ -50,27 +50,34 @@ local function row(label, value)
     return Block.row{ text = label, value = value or "–" }
 end
 
+-- The chip forgets its count and what it learned of the capacity if it loses
+-- power, and then starts again from the design capacity. A new battery looks the same.
+local function likeNew(info)
+    return info.retained and info.retained >= 95 and info.cycles and info.cycles < 20
+end
+
 local function figures(info)
     return Block.cells{
-        { caption = _("Capacity retained"), figure = info.retained and Text.count(info.retained) or "–",
+        { caption = _("Battery chip's estimate"), short = { caption = _("Chip's estimate") }, figure = info.retained and Text.count(info.retained) or "–",
           unit = info.retained and "%", detail = info.retained
               and T(_("%1 of %2"), Text.count(info.charge_full / 1000), capacity(info.charge_full_design))
               or _("Estimate unavailable") },
-        { caption = _("Hardware cycles"), figure = info.cycles and Text.count(info.cycles) or "–",
-          detail = info.cycles and _("Reported by device") or _("Unavailable") },
+        { caption = _("Cycles counted by the chip"), short = { caption = _("Chip's cycles") }, figure = info.cycles and Text.count(info.cycles) or "–",
+          detail = info.cycles and _("Since it was last reset") or _("Unavailable") },
     }
 end
 
 local function explain(info)
     return open(function()
-        return { title = _("Capacity retained"), blocks = {
+        return { title = _("Battery chip's estimate"), blocks = {
             figures(info),
-            Block.band(_("Reported by the battery")),
+            Block.band(_("Reported by the chip")),
             row(_("Full capacity"), capacity(info.charge_full)),
             row(_("Design capacity"), capacity(info.charge_full_design)),
-            Block.text(_("Capacity retained is the estimated full capacity divided by the original design capacity. Both readings are needed. The estimate can exceed 100%.")),
+            Block.text(_("The estimate is the full capacity the chip has worked out, divided by the design capacity. Both readings are needed. It can exceed 100%.")),
             Block.text(_("The chart shows the median full capacity recorded each month. Temperature and gauge recalibration can change the estimate.")),
-            Block.text(_("Hardware cycles come from the battery controller. Battery log counts charging sessions separately.")),
+            Block.text(_("The chip can lose its cycle count and what it learned about the capacity, for example if the battery runs flat. An old battery then looks new.")),
+            Block.text(_("Battery log counts charging sessions separately.")),
         } }
     end)
 end
@@ -171,7 +178,11 @@ function Health.show(store, dir)
     return open(function()
         local level, temp = battery(info)
         local scale = design and _("% of design") or _("mAh")
-        local blocks = { figures(info), Block.band(_("Monthly full capacity"), scale) }
+        local blocks = { figures(info) }
+        if likeNew(info) then
+            blocks[#blocks + 1] = Block.text(_("The chip says this battery is like new. If your device is a few years old, the chip may have lost its history."))
+        end
+        blocks[#blocks + 1] = Block.band(_("Monthly full capacity"), scale)
         if selected then
             blocks[#blocks + 1] = Block.trend(points, { step = axis.step, ticks = 4, format = axis.format,
                 selected = selected, on_tap = function(i, page)
