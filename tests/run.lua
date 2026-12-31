@@ -594,6 +594,21 @@ test("store: a file whose table definitions are damaged is set aside too", funct
     same(again:hasDamaged(), true)
 end)
 
+test("history: long titles make smaller blocks, and none is lost", function()
+    local store, at = history(NOW - 300 * DAY)
+    for i = 1, 300 do at(60, "tick", { book = i .. ("書"):rep(500) }) end
+    store:flush()
+    local before = store:query("SELECT id, book FROM samples ORDER BY id")
+    local History = require("batterylog/history")
+    History.maintain(store, "compress", 0, NOW)
+    same(#store:query("SELECT id FROM samples"), 0)
+    local full = History.withArchive(store)
+    local after = full:query("SELECT id, book FROM samples ORDER BY id")
+    full:close()
+    same(#after, 300)
+    for i, r in ipairs(before) do same(after[i].book, r.book) end
+end)
+
 test("store: a damaged file is set aside, and recording goes on in a new one", function()
     local path, told = select(2, newStore()), 0
     spoil(path)

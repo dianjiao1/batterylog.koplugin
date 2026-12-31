@@ -101,12 +101,14 @@ local function move(c, kind, from, to, compress)
     -- The time index finds where to look; the rows are then read in rowid order.
     local first, last = c:rowexec("SELECT min(rowid), max(rowid) FROM " .. kind .. " WHERE " .. predicate)
     if not first then return 0 end
+    local Codec = require("batterylog/codec")
     local count, cursor = 0, tonumber(first) - 1
     while true do
         local rows = Store.rows(c, string.format([[SELECT rowid AS rid,* FROM %s NOT INDEXED
             WHERE rowid > %d AND rowid <= %d AND %s ORDER BY rowid LIMIT %d]],
             kind, cursor, tonumber(last), predicate, BLOCK))
         if #rows == 0 then break end
+        for i = #rows, Codec.fits(rows, Store.columns[kind]) + 1, -1 do rows[i] = nil end
         save(c, kind, rows)
         cursor = rows[#rows].rid
         c:exec(string.format("DELETE FROM %s NOT INDEXED WHERE rowid BETWEEN %d AND %d AND %s",

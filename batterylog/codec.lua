@@ -28,6 +28,18 @@ for i = 0, 255 do
     hex[char], byte[pair] = pair, char
 end
 
+--- How many of these rows surely fit in a block: all, unless their titles are long.
+function Codec.fits(rows, columns)
+    local size = 2
+    for i, row in ipairs(rows) do
+        for _, key in ipairs(columns) do
+            size = size + (type(row[key]) == "string" and #row[key] + 8 or 26) -- at most: a number has 24 characters
+        end
+        if size > MAX then return math.max(1, i - 1) end
+    end
+    return #rows
+end
+
 function Codec.pack(rows, columns)
     local parts = { "1;" }
     for _, row in ipairs(rows) do
