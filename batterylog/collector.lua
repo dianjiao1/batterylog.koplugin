@@ -86,6 +86,26 @@ local function readBattery(row, powerd)
     if temp then row.temp = temp / 10 end
 end
 
+-- The kernel's units are uAh, uA and uV, but the Kindle Oasis reports mAh, mA
+-- and mV. A reader's battery holds far more than 100,000 uAh and far less than
+-- 100,000 mAh, so the size tells which it is.
+-- The records keep what the device said.
+local function isMilli(n) return n ~= nil and n > 0 and n < 100000 end
+
+--- A recorded capacity in mAh.
+function Collector.mAh(n) return isMilli(n) and n or n / 1000 end
+
+-- info in uAh, uA and uV. A current can be any size: it goes by the voltage.
+local function toMicro(info)
+    local milli_charge = isMilli(info.charge_full or info.charge_full_design or info.voltage_now)
+    local milli_volts = isMilli(info.voltage_now or info.charge_full or info.charge_full_design)
+    local function scale(keys)
+        for _, key in ipairs(keys) do info[key] = info[key] and info[key] * 1000 end
+    end
+    if milli_charge then scale{ "charge_now", "charge_full", "charge_full_design" } end
+    if milli_volts then scale{ "voltage_now", "current_now" } end
+end
+
 -- Only read these extra attributes on request. This list is also the complete
 -- set of fields allowed in the shareable report.
 local attributes = {
@@ -120,6 +140,7 @@ function Collector.batteryInfo()
     for _, key in ipairs({ "charge_full", "charge_full_design" }) do
         if info[key] and info[key] <= 0 then info[key] = nil end
     end
+    toMicro(info)
     if info.charge_full and info.charge_full_design then
         info.retained = 100 * info.charge_full / info.charge_full_design
     end

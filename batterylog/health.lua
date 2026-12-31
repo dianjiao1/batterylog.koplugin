@@ -28,10 +28,10 @@ function Health.months(store, now)
             SELECT month, charge_full, n, SUM(n) OVER (PARTITION BY month ORDER BY charge_full) AS upto,
                    SUM(n) OVER (PARTITION BY month) AS total FROM readings
         )
-        SELECT month, AVG(charge_full) / 1000 AS mah FROM ranked
+        SELECT month, AVG(charge_full) AS full FROM ranked
         WHERE upto >= (total + 1) / 2 AND upto - n < (total + 2) / 2 GROUP BY month
     ]], table.concat(passed, " + "), points[1].ts, now))
-    for _, row in ipairs(rows) do points[row.month].mah = row.mah end
+    for _, row in ipairs(rows) do points[row.month].mah = Collector.mAh(row.full) end
     return points
 end
 

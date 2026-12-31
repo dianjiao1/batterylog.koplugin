@@ -228,6 +228,15 @@ test("collector: battery, processor time and processes from the system's files",
             assert(not report:find("PRIVATE"))
             Env.closeAll()
         end)
+        -- the Kindle Oasis: the same in mAh, mA and mV
+        for key, value in pairs({ charge_now = "910", charge_full = "1530", charge_full_design = "1700",
+                                  voltage_now = "3870", current_now = "-42" }) do put(bat .. key, value) end
+        local milli = Collector.batteryInfo()
+        for _, key in ipairs({ "charge_now", "charge_full", "charge_full_design", "voltage_now", "current_now", "retained" }) do
+            same(milli[key], info[key], key)
+        end
+        same(milli.raw.charge_full, "1530", "the report shows what the device said")
+        same(Collector.read{ device = {}, network = {}, powerd = {} }.charge_full, 1530, "and so do the records")
         put(bat .. "charge_full_design", "0")
         put(bat .. "cycle_count", "0")
         info = Collector.batteryInfo()
@@ -1898,6 +1907,14 @@ test("health: monthly medians ignore missing values and leave gaps", function()
     has(touch(os.date("%b", start)), Text.month(start))
     has(touch("How is capacity estimated?"), "Design capacity")
     Env.closeAll()
+end)
+
+test("health: monthly capacity from a gauge that counts in mAh", function()
+    local store, at = history(NOW - 120)
+    at(0, "start", { charge_full = 1016 })
+    at(60, "tick", { charge_full = 1004 })
+    at(60, "tick", { charge_full = 1016 })
+    same(require("batterylog/health").months(store, NOW)[6].mah, 1010)
 end)
 
 test("diagnostics: first use keeps the trend axes and explains missing measurements", function()
