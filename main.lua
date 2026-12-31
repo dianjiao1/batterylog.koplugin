@@ -197,6 +197,10 @@ function BatteryLog:onPosUpdate(pos, page) countPage(self, page or pos) end
 function BatteryLog:onCloseWidget()
     local Pages = package.loaded["batterylog/page"]
     if Pages then Pages.belowClosed() end
+    -- Leaving with Back sends no Exit: KOReader stops once no window is left.
+    UIManager:nextTick(function()
+        if #UIManager._window_stack == 0 then sample("exit") end
+    end)
 end
 
 -- Event handlers must not return true: other plugins need the events too.

@@ -3345,6 +3345,21 @@ test("main: still charging when the cable is out, it looks once more, also aslee
     device.getPowerDevice = before
 end)
 
+test("main: leaving KOReader without an Exit event is an exit all the same", function()
+    local stack = require("ui/uimanager")._window_stack
+    plugin(function(p, _, path)
+        local function last() return Store.new(path, false):query("SELECT mode FROM samples ORDER BY id DESC LIMIT 1")[1] end
+        stack[1] = { widget = {} } -- a book opens over the library
+        p:onCloseWidget()
+        p:onFlushSettings()
+        same(last().mode, "awake")
+        stack[1] = nil
+        p:onCloseWidget()
+        same(last().mode, "closed")
+    end)
+    stack[1] = nil
+end)
+
 test("main: a second object, for the next book, goes on with the same recording", function()
     plugin(function(p, _items, path, Plugin)
         Env.now = Env.now + 60
