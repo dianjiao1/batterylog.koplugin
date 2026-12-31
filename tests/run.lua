@@ -228,14 +228,16 @@ test("collector: battery, processor time and processes from the system's files",
             assert(not report:find("PRIVATE"))
             Env.closeAll()
         end)
-        -- the Kindle Oasis: the same in mAh, mA and mV
-        for key, value in pairs({ charge_now = "910", charge_full = "1530", charge_full_design = "1700",
+        -- the Kindle Oasis: the same in mAh, mA and mV, but its design capacity in uAh
+        for key, value in pairs({ charge_now = "910", charge_full = "1530", charge_full_design = "1700000",
                                   voltage_now = "3870", current_now = "-42" }) do put(bat .. key, value) end
         local milli = Collector.batteryInfo()
         for _, key in ipairs({ "charge_now", "charge_full", "charge_full_design", "voltage_now", "current_now", "retained" }) do
             same(milli[key], info[key], key)
         end
         same(milli.raw.charge_full, "1530", "the report shows what the device said")
+        put(bat .. "charge_full_design", "1700")
+        same(Collector.batteryInfo().retained, info.retained, "all in mAh")
         same(Collector.read{ device = {}, network = {}, powerd = {} }.charge_full, 1530, "and so do the records")
         put(bat .. "charge_full_design", "0")
         put(bat .. "cycle_count", "0")

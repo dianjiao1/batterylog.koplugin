@@ -73,9 +73,10 @@ total drop must agree with the fall in percentage to within 2 percentage points 
 larger, and a gauge that hasn't moved while the percentage has is taken to be stuck. Otherwise it uses the whole
 percentage. If the two drift apart or catch up, the choice can change for the whole stretch.
 
-**Units.** Most kernels give charge in µAh, current in µA and voltage in µV. The Kindle Oasis gives mAh, mA and mV.
-The records and exports keep what the device said, and drain only uses ratios. *Battery health* tells the units
-apart by size: a capacity or voltage below 100,000 can't be in the smaller unit.
+**Units.** Most kernels give charge in µAh, current in µA and voltage in µV. The Kindle Oasis gives mAh, mA and mV,
+but its design capacity in µAh. The records and exports keep what the device said, and drain only uses ratios.
+*Battery health* tells the units apart by the size of each reading: a capacity or voltage below 100,000 can't be in
+the smaller unit.
 
 **Delayed Kobo gauge.** MediaTek Kobos can report the old charge at wake. When the next sample is a screen,
 light, Wi-Fi or input update within five seconds, the intervals view uses its charge and percentage on both
