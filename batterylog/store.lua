@@ -170,7 +170,8 @@ end
 -- err says that it is one, this renames it, for a new one to take its place.
 function Store:setAside(err)
     err = tostring(err)
-    if not (err:find("not a database", 1, true) or err:find("disk image is malformed", 1, true)) then return false end
+    if not (err:find("not a database", 1, true) or err:find("disk image is malformed", 1, true)
+            or err:find("malformed database schema", 1, true)) then return false end
     if not os.rename(self.path, self:damagedPath()) then return false end
     for _, tail in ipairs(SIDE_FILES) do
         os.remove(self:damagedPath() .. tail) -- of one set aside before

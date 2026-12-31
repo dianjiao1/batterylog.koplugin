@@ -579,6 +579,21 @@ local function spoil(path)
     f:close()
 end
 
+test("store: a file whose table definitions are damaged is set aside too", function()
+    local store, at, _, path = history()
+    at(0, "start")
+    store:flush()
+    local f = assert(io.open(path, "r+b"))
+    f:seek("set", 1536)
+    f:write(("\0"):rep(512))
+    f:close()
+    local again = Store.new(path, false)
+    again.samples[1] = { ts = NOW, up = 1, reason = "start", mode = "awake", batt = 50 }
+    again:flush()
+    same(#again:query("SELECT id FROM samples"), 1)
+    same(again:hasDamaged(), true)
+end)
+
 test("store: a damaged file is set aside, and recording goes on in a new one", function()
     local path, told = select(2, newStore()), 0
     spoil(path)
