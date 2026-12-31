@@ -97,25 +97,24 @@ local function readBattery(row, powerd)
 end
 
 -- The kernel's units are uAh, uA and uV, but the Kindle Oasis reports mAh, mA
--- and mV, though its design capacity in uAh. A reader's battery holds far more than 100,000 uAh and far less than
--- 100,000 mAh, so the size tells which it is.
+-- and mV, though its design capacity in uAh. A reader's battery holds far more
+-- than 100,000 uAh and far less than 100,000 mAh, so the size tells which it is.
 -- The records keep what the device said.
 local function isMilli(n) return n ~= nil and n > 0 and n < 100000 end
 
 --- A recorded capacity in mAh.
 function Collector.mAh(n) return isMilli(n) and n or n / 1000 end
 
--- info in uAh, uA and uV. Each capacity goes by its own size. The charge left and
--- a current can be any size: they go by the full capacity and the voltage.
+-- n in the smaller unit, if by is in the larger one
+local function micro(n, by) return n and isMilli(by) and n * 1000 or n end
+
+-- info in uAh, uA and uV. Capacities and the voltage go by their own size. The charge left
+-- and a current can be any size: they go by another reading, the design capacity last.
 local function toMicro(info)
-    local milli_charge = isMilli(info.charge_full or info.charge_full_design or info.voltage_now)
-    local milli_volts = isMilli(info.voltage_now or info.charge_full or info.charge_full_design)
-    local function scale(keys)
-        for _, key in ipairs(keys) do info[key] = info[key] and info[key] * 1000 end
-    end
-    if isMilli(info.charge_full_design) then scale{ "charge_full_design" } end
-    if milli_charge then scale{ "charge_now", "charge_full" } end
-    if milli_volts then scale{ "voltage_now", "current_now" } end
+    local full, design, volts = info.charge_full, info.charge_full_design, info.voltage_now
+    info.charge_full, info.charge_full_design, info.voltage_now = micro(full, full), micro(design, design), micro(volts, volts)
+    info.charge_now = micro(info.charge_now, full or volts or design)
+    info.current_now = micro(info.current_now, volts or full or design)
 end
 
 -- Only read these extra attributes on request. This list is also the complete

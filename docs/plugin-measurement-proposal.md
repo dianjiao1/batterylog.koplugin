@@ -13,8 +13,8 @@ two-minute windows. Kobo tests showed no need for that, see below.
 
 ## What the pages show
 
-- **Layout:** totals first: CPU of all plugins, battery and time measured. Below, the five busiest plugins, each with
-  a bar and one figure. The others share a row that opens the rest. Tapping a plugin opens its own page with a chart.
+- **Layout:** totals first: combined CPU, battery and time measured. Below, the five busiest plugins or patches, each
+  with a bar and one figure. The others share a row that opens the rest. Tapping a plugin opens its own page with a chart.
 - **No color.** Bars use the black `charted` style. There is only one kind of bar, so color would say nothing, and
   black avoids the color refresh.
 - **A switch:** "Measure plugins and patches", at the bottom once there is something to show, as it is rarely touched.
@@ -42,7 +42,7 @@ Show units that keep short durations readable, including values below 1 ms.
    where LuaJIT interprets the code. On 32-bit devices it wraps after 36 minutes of CPU. The one call that spans
    the wrap goes untimed.
 6. A fault must never reach the reader. Give up after a few in a row, as recording does.
-7. Memory must not grow. Totals are bounded by the number of plugins, and the caches for callbacks are weak.
+7. Memory must not grow. Totals are bounded by the number of plugins and patches, and the caches for callbacks are weak.
 
 A span that crosses midnight counts for the day it ends. It is usually about two minutes.
 

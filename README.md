@@ -187,8 +187,7 @@ The page ranks plugins and patches together by processor time per hour of readin
 Tap a row to see the trend and call counts. A dashed line marks a day without measurement.
 
 **PATCH** marks scheduled callbacks defined in a patch file. Startup code and methods a patch replaces are
-not tracked separately. A patch with no scheduled callbacks won't appear. Records from before this update
-cover plugins only.
+not tracked separately, so a patch without scheduled callbacks won't appear.
 
 A share of 30% means 30% of the CPU time counted on this page. On the Kobo Libra Colour, the page adds a rough
 battery limit based on CPU time alone. Keeping Wi-Fi on or updating the screen can use far more.

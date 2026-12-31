@@ -152,8 +152,8 @@ checked on a device.
 
 ## Plugins and patches
 
-Off by default. While it's on, `batterylog/activity.lua` counts the events and callbacks of each plugin and adds up
-their CPU time. It adds no timer, and stopping puts back KOReader's handlers and queued actions. It starts on the
+Off by default. While it's on, `batterylog/activity.lua` counts the events and callbacks of each plugin, and the
+scheduled callbacks of each patch, and adds up their CPU time. It adds no timer, and stopping puts back KOReader's handlers and queued actions. It starts on the
 tick after the plugin loads, because KOReader lists the plugin's own handlers only then.
 
 KOReader wraps plugin event handlers in a shared sandbox. Time calls through that sandbox, including direct input

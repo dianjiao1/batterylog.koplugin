@@ -247,6 +247,10 @@ test("collector: battery, processor time and processes from the system's files",
             same(Env.paint():find("may have lost its history", 1, true) ~= nil, case[3], case[1] .. " mAh, " .. case[2] .. " cycles")
             Env.closeAll()
         end
+        -- without a full capacity, the design capacity's unit says nothing of the rest
+        put(bat .. "charge_full", "0")
+        put(bat .. "charge_full_design", "1700000")
+        same(Collector.batteryInfo().charge_now, 910000, "charge_now by the voltage")
         put(bat .. "charge_full", "1530")
         put(bat .. "charge_full_design", "0")
         put(bat .. "cycle_count", "0")

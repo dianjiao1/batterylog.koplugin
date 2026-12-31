@@ -126,12 +126,8 @@ function Plugins.one(dashboard, name)
         if #notes > 0 then blocks[#blocks + 1] = Block.text(table.concat(notes, " "), { face = "small" }) end
         blocks[#blocks + 1] = Block.band(_("Calls while reading"), T(_("%1 measured"), Text.hours(all.reading.secs)))
         local file = patchFile(name)
-        if file then
-            blocks[#blocks + 1] = Block.row{ text = _("Scheduled callbacks"), value = Text.count(reading.callbacks) }
-        else
-            blocks[#blocks + 1] = Block.row{ text = _("Events"), value = Text.count(reading.events) }
-            blocks[#blocks + 1] = Block.row{ text = _("Callbacks"), value = Text.count(reading.callbacks) }
-        end
+        if not file then blocks[#blocks + 1] = Block.row{ text = _("Events"), value = Text.count(reading.events) } end
+        blocks[#blocks + 1] = Block.row{ text = file and _("Scheduled callbacks") or _("Callbacks"), value = Text.count(reading.callbacks) }
         return { title = file or title(name), subtitle = Dashboard.periodLabel(days), blocks = blocks }
     end)
 end

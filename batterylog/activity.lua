@@ -60,10 +60,9 @@ function Activity.start(ui, handler, clock)
         local name = names[f]
         if name == nil then
             local ok, info = pcall(getinfo, f, "S")
-            local src = ok and info and info.source or ""
+            local src = (ok and info and info.source or ""):gsub("^@", "@/") -- relative paths too
             -- Keep just patches/filename.lua, distinct from plugin directory names.
-            name = src:match("^@.*/([^/]+)%.koplugin/") or src:match("^@([^/]+)%.koplugin/")
-                or src:match("^@.*/(patches/[^/]+%.lua)$") or src:match("^@(patches/[^/]+%.lua)$") or false
+            name = src:match("^@.*/([^/]+)%.koplugin/") or src:match("^@.*/(patches/[^/]+%.lua)$") or false
             names[f] = name
         end
         if not name then return f end
