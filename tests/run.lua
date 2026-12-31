@@ -2186,6 +2186,31 @@ test("health: monthly capacity from a gauge that counts in mAh", function()
     same(require("batterylog/health").months(store, NOW)[6].mah, 1010)
 end)
 
+test("health: wide axis labels stay inside the margin, and a tap still finds its month", function()
+    local Draw = require("batterylog/draw")
+    local picked
+    local points = {}
+    for i = 1, 6 do points[i] = { rate = 100, label = "M" .. i } end
+    local graph = require("batterylog/page").Block.trend(points, { step = 25, format = "%.0f percent",
+        on_tap = function(i) picked = i end })
+    local bb = setmetatable({}, { __index = function() return function() end end })
+    Env.drawn = {}
+    graph.paint(bb, 0, 0, 1264, 600)
+    local labels = 0
+    for _, d in ipairs(Env.drawn) do
+        if d.text:find("percent") then
+            labels = labels + 1
+            assert(d.x - Draw.caption(nil, 0, 0, d.text) >= Draw.px(require("batterylog/cells").PAD), d.text)
+        end
+        local month = tonumber(d.text:match("^M(%d)$"))
+        if month then
+            graph.tap(nil, d.x, 0, 1264)
+            same(picked, month)
+        end
+    end
+    assert(labels > 5)
+end)
+
 test("diagnostics: first use keeps the trend axes and explains missing measurements", function()
     local store = newStore()
     local diagnostics = require("batterylog/diagnostics")

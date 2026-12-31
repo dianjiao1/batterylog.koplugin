@@ -333,20 +333,28 @@ function Block.trend(points, c)
     local format = c.format or (step < 1 and "%.1f%%" or "%.0f%%")
     local ringed = c.selected or #points
     local graph = { stretch = true, height = function() return px(190) end }
+    local function axis(i) return string.format(format, (bottom + i) * step) end
+    -- where the first point is, clear of the axis labels, and how far it is to the last
+    local function span(w)
+        local label_w = math.max(Draw.caption(nil, 0, 0, axis(0)), Draw.caption(nil, 0, 0, axis(ticks)))
+        local left = math.max(px(60), px(PAD) + label_w + px(9))
+        return left, w - left - px(42)
+    end
     if c.on_tap then
         function graph.tap(page, x, _y, w)
-            local index = 1 + math.floor((x - px(60)) * (#points - 1) / (w - px(102)) + 0.5)
+            local left, plot_w = span(w)
+            local index = 1 + math.floor((x - left) * (#points - 1) / plot_w + 0.5)
             c.on_tap(math.max(1, math.min(#points, index)), page)
         end
     end
     function graph.paint(bb, x, y, w, h)
-        local x0, y0 = x + px(60), y + h - px(44)
-        local dx, dy = (w - px(102)) / (#points - 1), (h - px(84)) / ticks
+        local left, plot_w = span(w)
+        local x0, y0 = x + left, y + h - px(44)
+        local dx, dy = plot_w / (#points - 1), (h - px(84)) / ticks
         for i = 0, ticks do
             local yy = y0 - math.floor(i * dy)
-            Draw.dots(bb, x0, yy, w - px(82))
-            local label = string.format(format, (bottom + i) * step)
-            Draw.caption(bb, x0 - px(9), yy + px(4), label, { align = "right" })
+            Draw.dots(bb, x0, yy, plot_w + px(20))
+            Draw.caption(bb, x0 - px(9), yy + px(4), axis(i), { align = "right" })
         end
         local lx, ly
         for i, p in ipairs(points) do
@@ -375,11 +383,11 @@ function Block.trend(points, c)
         end
         if not any then
             local label = _("No data yet")
-            local size = Draw.measure(label, { max = w - px(102) })
-            local center = x0 + math.floor((w - px(102)) / 2)
+            local size = Draw.measure(label, { max = plot_w })
+            local center = x0 + math.floor(plot_w / 2)
             local top = y0 - math.floor((ticks * dy + size.h) / 2)
             bb:paintRect(center - math.floor(size.w / 2) - px(5), top, size.w + px(10), size.h, Draw.paper)
-            Draw.text(bb, center, top, label, { align = "center", max = w - px(102) })
+            Draw.text(bb, center, top, label, { align = "center", max = plot_w })
         end
     end
     return graph
