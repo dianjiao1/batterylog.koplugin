@@ -122,12 +122,14 @@ end
 
 local function open(store, prefs, batt)
     Env.closeAll()
+    prefs = prefs or {}
     local state = { enabled = true }
-    Dashboard:show{ store = store, prefs = prefs or {}, export_dir = "/nowhere", device_name = "test",
+    local defaults = { large_text = false, interval = 120, processes = true, record_titles = false }
+    Dashboard:show{ store = store, prefs = prefs, export_dir = "/nowhere", device_name = "test",
         now = function() return { batt = batt or 57, charging = 0 } end,
         status = function() return { enabled = state.enabled, stopped = false } end,
         setRecording = function(on) state.enabled = on end,
-        setting = function(key) return ({ interval = 120, processes = true, record_titles = false })[key] end }
+        setting = function(key) if prefs[key] ~= nil then return prefs[key] end return defaults[key] end }
     return state
 end
 
@@ -1733,6 +1735,32 @@ test("processes: a period in the past has only its own", function()
 end)
 
 ------------------------------------------------------------ the pages
+
+test("pages: large text reflows open pages and persists across visits", function()
+    local prefs, store = {}, manyDays(30)
+    open(store, prefs)
+    local _, main = Env.paint()
+    local row = main.def.blocks[2].height()
+    Data.settings(Dashboard)
+    touch("Large text")
+    same(prefs.large_text, true)
+    Env.stack[#Env.stack]:onClose()
+    Env.paint()
+    assert(main.def.blocks[2].height() > row)
+    Env.closeAll()
+    open(store, prefs)
+    local _, reopened = Env.paint()
+    assert(reopened.def.blocks[2].height() > row)
+    for _, p in ipairs(allPages(store, prefs)) do
+        p[2]()
+        assert(#Env.paint() > 0, p[1])
+    end
+    open(store, prefs)
+    Data.settings(Dashboard)
+    touch("Large text")
+    same(prefs.large_text, false)
+    Env.closeAll()
+end)
 
 test("pages: all of them open, upright and turned, with nothing, a day and a year recorded", function()
     local empty = newStore()
@@ -3603,6 +3631,21 @@ test("main: a second object, for the next book, goes on with the same recording"
         same(#rows, 4)
         same(rows[3].reason, "tick")
         same(rows[3].page_turns, 1)
+    end)
+end)
+
+test("main: large text is available before opening the log", function()
+    plugin(function(_, items)
+        local item = items["Large text"]
+        same(item.checked_func(), false)
+        item.callback()
+        same(item.checked_func(), true)
+        items["Open Battery log"].callback()
+        same(require("batterylog/draw").large, true)
+        Env.closeAll()
+        item.callback()
+        items["Open Battery log"].callback()
+        same(require("batterylog/draw").large, false)
     end)
 end)
 

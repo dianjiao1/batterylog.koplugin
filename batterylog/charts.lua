@@ -90,6 +90,7 @@ function Block.columns(items, min)
                 Draw.text(bb, middle, top - px(8), c.value, { base = true, face = "small", align = "center", max = cell_w })
             end
             local shift = c.opens and px(10) or 0
+            if c.narrow and Draw.caption(nil, 0, 0, label) > cell_w - 2 * shift then label = c.narrow end
             local label_w = Draw.caption(bb, middle - shift, bottom + px(19), label,
                 { align = "center", max = tight and not c.short and 2 * cell_w or cell_w - 2 * shift })
             if c.opens then
@@ -175,7 +176,7 @@ end
 function Block.level(c)
     local block = { stretch = true, tap = c.tap }
     local function edges(x, w)
-        local left = x + px(PAD) + px(40)
+        local left = x + px(PAD) + Draw.caption(nil, 0, 0, "100%") + px(7)
         return left, x + w - px(PAD) - left
     end
     function block.height() return px(c.min or 230) end
@@ -199,7 +200,7 @@ function Block.level(c)
                 at = math.max(left, math.min(at - math.floor(label_w / 2), left + plot_w - label_w))
             end
             if at >= free then
-                Draw.caption(bb, at, bottom + px(19), m.text)
+                Draw.caption(bb, at, bottom + px(Draw.large and 22 or 19), m.text)
                 free = at + label_w + px(10)
             end
         end
@@ -266,7 +267,7 @@ function Block.level(c)
         for i = #marks, 1, -1 do -- the newest first: older ones make room
             local m = marks[i]
             local mx, my = tx(m.ts), ly(m.level)
-            local label_w, up, down = Draw.caption(nil, 0, 0, m.text), px(12), px(3)
+            local label_w, up, down = Draw.caption(nil, 0, 0, m.text), px(Draw.large and 16 or 13), px(3)
             local middle = mx - math.floor(label_w / 2)
             local places = m.above and { { m.beside and mx or middle, top - px(9) } }
                 or m.beside and { { mx + px(10), my + px(5) }, { mx, my + px(20) } }

@@ -28,7 +28,7 @@ local function settings()
     return G_reader_settings:readSetting(SETTINGS_KEY) or G_reader_settings:readSetting(SETTINGS_KEY, {})
 end
 
-local DEFAULTS = { enabled = true, processes = true, interval = 120, record_titles = false, plugins = false }
+local DEFAULTS = { large_text = false, enabled = true, processes = true, interval = 120, record_titles = false, plugins = false }
 
 local function setting(key)
     local value = settings()[key]
@@ -350,6 +350,11 @@ function BatteryLog:addToMainMenu(menu_items)
                     if not setting("enabled") then return self:setRecording(true) end
                     self:stopRecording(function() if touchmenu then touchmenu:updateItems() end end)
                 end,
+            },
+            {
+                text = _("Large text"),
+                checked_func = function() return setting("large_text") end,
+                callback = function() settings().large_text = not setting("large_text") end,
             },
             {
                 text = _("Delete all recorded data"),

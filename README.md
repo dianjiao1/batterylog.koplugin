@@ -217,6 +217,7 @@ Open **Battery log → Advanced → Settings**:
 
 | Setting | Default | |
 |---|---|---|
+| Large text | off | Larger labels, details and controls. Also available under **Tools → Battery log** before opening the log |
 | Keep recording | on | If you turn it off, you keep what is already recorded |
 | Check every | 2 min | Only while you use the device |
 | Background processes | on | Needed to find the cause of a bad night, but the most work for the device |
@@ -308,7 +309,7 @@ Changes are welcome. Two rules: no repeating timers, and never let color be the 
 ## Credits
 
 **The UI is heavily inspired by [Kobalt](https://github.com/nicoverbruggen/kobalt)**, Nico Verbruggen's e-book
-reader for e-ink. The serif figures, spaced capitals, shaded bands and black selections all follow its example.
+reader for e-ink. The serif figures, monospaced capitals, shaded bands and black selections all follow its example.
 Thank you! The plugin uses none of Kobalt's code, and its author isn't involved.
 
 The fonts are [Instrument Serif](https://github.com/Instrument/instrument-serif) and

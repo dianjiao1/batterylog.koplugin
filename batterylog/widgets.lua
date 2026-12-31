@@ -10,11 +10,16 @@ local TextBoxWidget = require("ui/widget/textboxwidget")
 -- keep (stay on the same page as the next one) and free().
 local Block = {}
 
--- text, or short (if there is one) where text is wider than room
-local function fitting(text, short, room, caption)
+-- text, or short (if there is one) where text is wider than room; face is "small" if not given
+local function fitting(text, short, room, face)
     if not short then return text end
-    local w = caption and Draw.caption(nil, 0, 0, text) or Draw.measure(text, { face = "small" }).w
+    local w = face == "caption" and Draw.caption(nil, 0, 0, text) or Draw.measure(text, { face = face or "small" }).w
     return w > room and short or text
+end
+
+-- text that wraps, with the weight that goes with its face
+local function wrapped(text, face, width)
+    return TextBoxWidget:new{ text = text, face = Draw.face[face], bold = Draw.bold[face], width = width }
 end
 
 --- What there is to say, largest first: each { text, face }, and each wraps. A
@@ -31,7 +36,7 @@ function Block.statement(lines, last)
         block.free()
         local h = px(20)
         for i, line in ipairs(lines) do
-            boxes[i] = TextBoxWidget:new{ text = line[1], face = Draw.face[line[2] or "small"], width = w - 2 * px(PAD) }
+            boxes[i] = wrapped(line[1], line[2] or "small", w - 2 * px(PAD))
             h = h + boxes[i]:getSize().h
         end
         return h
@@ -73,7 +78,7 @@ function Block.band(text, right, opts)
                 edge = edge - px(20)
             end
             local room = edge - left - px(12) - Draw.caption(nil, 0, 0, text)
-            local right_w = right and Draw.caption(bb, edge, base, fitting(right, short, room, true),
+            local right_w = right and Draw.caption(bb, edge, base, fitting(right, short, room, "caption"),
                 { align = "right", max = math.floor((edge - left) * 0.68) }) or 0
             Draw.caption(bb, left, base, text, { max = edge - left - right_w - px(12) })
         end,
@@ -102,7 +107,7 @@ function Block.cells(cells, opts)
         each(cells, w, function(c, _left, cell_w, i)
             if c.detail then
                 local room = cell_w - 2 * px(PAD)
-                details[i] = TextBoxWidget:new{ text = fitting(c.detail, c.short and c.short.detail, room), face = Draw.face.small, width = room }
+                details[i] = wrapped(fitting(c.detail, c.short and c.short.detail, room), "small", room)
                 most = math.max(most, details[i]:getSize().h)
             end
             if c.level then most = math.max(most, px(17)) end
@@ -117,7 +122,7 @@ function Block.cells(cells, opts)
             if i > 1 then Draw.down(bb, left, y, h) end
             local note = c.note
             if note and c.short and c.short.note then
-                note = fitting(note, c.short.note, edge - inner - Draw.caption(nil, 0, 0, c.caption) - px(8), true)
+                note = fitting(note, c.short.note, edge - inner - Draw.caption(nil, 0, 0, c.caption) - px(8), "caption")
             end
             local note_w = note and Draw.caption(bb, edge, base, note, { align = "right" }) + px(8) or 0
             if c.tap and not c.note then
@@ -131,7 +136,7 @@ function Block.cells(cells, opts)
             end
             local short = c.short or {}
             local room = edge - at - note_w
-            Draw.caption(bb, at, base, fitting(c.caption, short.caption, room, true), { max = room })
+            Draw.caption(bb, at, base, fitting(c.caption, short.caption, room, "caption"), { max = room })
             base, at = y + px(27 + figure_h), inner
             if c.before then at = at + Draw.text(bb, at, base, c.before, { base = true }).w + px(5) end
             at = at + Draw.text(bb, at, base, c.figure, { base = true, face = size, max = edge - at }).w
@@ -159,7 +164,7 @@ end
 function Block.row(r)
     return {
         tap = r.tap,
-        height = function() return math.max(r.tap and mm(8.5) or 0, px(r.sub and 60 or r.tap and 46 or 38)) end,
+        height = function() return math.max(r.tap and mm(8.5) or 0, px(r.sub and (Draw.large and 74 or 60) or r.tap and 46 or 38)) end,
         paint = function(bb, x, y, w, h)
             if r.fill then
                 r.fill(r)
@@ -167,7 +172,7 @@ function Block.row(r)
             end
             local left, right = x + px(PAD), x + w - px(PAD)
             local middle = y + math.floor(h / 2)
-            local base = middle + px(r.sub and -3 or 6)
+            local base = middle + px(r.sub and (Draw.large and -5 or -3) or 6)
             if r.switch ~= nil then
                 local half, box_h = px(46), px(34)
                 local box, top = right - 2 * half, middle - math.floor(box_h / 2)
@@ -211,7 +216,7 @@ function Block.row(r)
             end
             Draw.text(bb, left, base, r.text, { base = true, max = right - left })
             if r.sub then
-                Draw.text(bb, x + px(PAD), base + px(21), r.sub,
+                Draw.text(bb, x + px(PAD), base + px(Draw.large and 26 or 21), r.sub,
                     { base = true, face = "small", max = sub_right - x - px(PAD) })
             end
             Draw.across(bb, x, y + h - px(1), w)
@@ -225,7 +230,7 @@ end
 -- arrow down; short is its text where the full one doesn't fit. rule: a line below.
 function Block.segments(cells, label, join, rule)
     local function area(w)
-        local left = px(PAD) + (label and math.floor(w * 0.2) or 0)
+        local left = px(PAD) + (label and math.floor(w * (Draw.large and 0.25 or 0.2)) or 0)
         return left, w - left - px(PAD)
     end
     return {
@@ -248,8 +253,9 @@ function Block.segments(cells, label, join, rule)
                     Draw.icon(bb, x + left + cell_w - px(14), y + math.floor(h / 2), "caret-down", 18)
                     return
                 end
-                Draw.text(bb, x + left + math.floor(cell_w / 2), y + math.floor(h / 2) + px(5), c.text,
-                    { base = true, face = "small", align = "center", max = cell_w - px(10),
+                local room = cell_w - px(10)
+                Draw.text(bb, x + left + math.floor(cell_w / 2), y + math.floor(h / 2) + px(5), fitting(c.text, c.short, room),
+                    { base = true, face = "small", align = "center", max = room,
                       color = c.selected and Draw.paper or not c.tap and Draw.off or nil })
             end)
         end,
@@ -272,8 +278,9 @@ function Block.pager(p)
             Draw.down(bb, x + cell, y, h)
             Draw.down(bb, x + w - cell, y, h)
             local center = x + math.floor(w / 2) - (p.list and px(11) or 0)
-            local text_w = Draw.text(bb, center, middle + px(6), p.text,
-                { base = true, align = "center", max = w - 2 * cell - px(p.list and 60 or 16) }).w
+            local room = w - 2 * cell - px(p.list and 60 or 16)
+            local text_w = Draw.text(bb, center, middle + px(6), fitting(p.text, p.short, room, "normal"),
+                { base = true, align = "center", max = room }).w
             if p.list then Draw.icon(bb, center + math.ceil(text_w / 2) + px(15), middle, p.open and "caret-up" or "caret-down", 18) end
             Draw.across(bb, x, y, w)
             Draw.across(bb, x, y + h - px(1), w)

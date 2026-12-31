@@ -206,10 +206,11 @@ provide("ui/widget/textboxwidget", { new = function(_, t)
 end })
 
 local FACES = { huge = 1, figure = 1, compact = 1, row = 1, title = 1, normal = 1, small = 1, caption = 1 }
-local Draw = { face = setmetatable({}, { __index = function(_, k)
+local Draw = { bold = {}, face = setmetatable({}, { __index = function(_, k)
     assert(FACES[k], "no such face: " .. tostring(k))
     return k
 end }) }
+function Draw.setLarge(large) Draw.large = large == true end
 function Draw.px(n) return math.floor(n * 1.8 + 0.5) end
 function Draw.mm(n) return math.ceil(n * 300 / 25.4) end
 for _, name in ipairs({ "across", "down", "dots", "invert", "warning", "free" }) do Draw[name] = function() end end

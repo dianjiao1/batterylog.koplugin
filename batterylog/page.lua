@@ -155,6 +155,7 @@ function Page:changed() self.stale = true end
 
 function Page:layout()
     self.stale = nil
+    self.large = Draw.large
     self.dimen.w, self.dimen.h = Screen:getWidth(), Screen:getHeight()
     local w, h = self.dimen.w, self.dimen.h
     local top = math.max(px(HEADER), mm(8))
@@ -247,7 +248,7 @@ end
 
 function Page:paintTo(bb, x, y)
     -- turned since: also for pages under others, which get no event
-    if self.stale or self.dimen.w ~= Screen:getWidth() or self.dimen.h ~= Screen:getHeight() then guard(self.layout, self) end
+    if self.stale or self.large ~= Draw.large or self.dimen.w ~= Screen:getWidth() or self.dimen.h ~= Screen:getHeight() then guard(self.layout, self) end
     self.colored = false
     bb:paintRect(x, y, self.dimen.w, self.dimen.h, Draw.paper)
     for __, p in ipairs(self.pages[self.page_no]) do

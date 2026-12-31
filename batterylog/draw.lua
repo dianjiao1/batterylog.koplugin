@@ -1,5 +1,5 @@
 -- Fills, text, icons and lines for the pages. The look follows Kobalt, an e-ink
--- reader: serif figures, small spaced capitals for captions, thin rules from edge
+-- reader: serif figures, small capitals for captions, thin rules from edge
 -- to edge, and solid black for what is selected. Every meaning has its own
 -- pattern, so it reads on a black-and-white screen; on a colour one the large
 -- fills are tinted too.
@@ -9,11 +9,8 @@ local Device = require("device")
 local Font = require("ui/font")
 local FontList = require("fontlist")
 local RenderImage = require("ui/renderimage")
-local RenderText = require("ui/rendertext")
 local TextWidget = require("ui/widget/textwidget")
-local ffiUtil = require("ffi/util")
 local lfs = require("libs/libkoreader-lfs")
-local util = require("util")
 local Screen = Device.screen
 
 local DIR = debug.getinfo(1, "S").source:match("^@(.*/)batterylog/draw%.lua$") or "./"
@@ -23,27 +20,64 @@ local DIR = debug.getinfo(1, "S").source:match("^@(.*/)batterylog/draw%.lua$") o
 -- take "./" and "/" paths, which is the second try. If neither loads: KOReader's font.
 local FROM_FONTS = (DIR:match("^/") and ("../"):rep(20) or "../") .. DIR:gsub("^%.?/", "") .. "fonts/"
 
-local function face(file, size, fallback)
+local bold = Font.FORCE_SYNTHETIZED_BOLD or true
+
+local function loadFace(file, size, stroke, fallback)
     local found
     if lfs.attributes(FontList.fontdir .. "/" .. FROM_FONTS .. file, "mode") == "file" then
         found = Font:getFace(FROM_FONTS .. file, size)
     elseif lfs.attributes(DIR .. "fonts/" .. file, "mode") == "file" then
         found = Font:getFace((DIR:match("^%.?/") and "" or "./") .. DIR .. "fonts/" .. file, size)
     end
-    return found or Font:getFace(fallback or "cfont", size)
+    if not found then return Font:getFace(fallback or "cfont", size) end
+    -- XText caches the adjusted face and glyphs by hash. Give the lighter
+    -- stroke its own cache key so no other KOReader widget inherits it.
+    if stroke and Font.FORCE_SYNTHETIZED_BOLD and Font.getAdjustedFace
+            and found.hash and found.size then
+        local private = setmetatable({ hash = found.hash .. ":batterylog" }, { __index = found })
+        local adjusted = Font:getAdjustedFace(private, bold)
+        -- Kobalt adds 3/256 em. FreeType takes half that in 1/64 pixels.
+        if adjusted.hash == private.hash then
+            adjusted.embolden_half_strength = math.floor(found.size * 3 / 8 + 0.5)
+            return private
+        end
+    end
+    return found
 end
 
-local SERIF, SANS, MONO = "InstrumentSerif-Regular.ttf", "IBMPlexSans-Regular.ttf", "IBMPlexMono-Regular.ttf"
+local SERIF = "InstrumentSerif-Regular.ttf"
 
 local Draw = {
-    face = {
-        huge = face(SERIF, 62), figure = face(SERIF, 40), compact = face(SERIF, 32), row = face(SERIF, 28), title = face(SERIF, 24),
-        normal = face(SANS, 17), small = face(SANS, 14.5), caption = face(MONO, 12, "infont"),
-    },
     -- the grays e-ink has levels for; text is always black, since gray text is dithered
     band = Blitbuffer.Color8(0xDD), divider = Blitbuffer.Color8(0xBB), rule = Blitbuffer.Color8(0x99),
     off = Blitbuffer.Color8(0x88), ink = Blitbuffer.COLOR_BLACK, paper = Blitbuffer.COLOR_WHITE,
 }
+
+function Draw.setLarge(large)
+    large = large == true
+    if Draw.large == large then return end
+    local weight = large and "-Medium.ttf" or "-Regular.ttf"
+    local sans, mono = "IBMPlexSans" .. weight, "IBMPlexMono" .. weight
+    -- Only regular faces need a synthetic stroke. Keep the same serif
+    -- treatment in both modes, including titles and inline figures.
+    local faces, strokes = {}, {}
+    local function face(name, file, size, fallback)
+        local stroke = (file == SERIF or not large) and bold
+        faces[name] = loadFace(file, size, stroke, fallback)
+        strokes[name] = stroke
+    end
+    face("huge", SERIF, 62)
+    face("figure", SERIF, 40)
+    face("compact", SERIF, 32)
+    face("row", SERIF, large and 32 or 28)
+    face("title", SERIF, large and 30 or 24)
+    face("normal", sans, large and 21 or 17)
+    face("small", sans, large and 18 or 14.5)
+    face("caption", mono, large and 16 or 13.5, "infont")
+    Draw.face, Draw.bold = faces, strokes
+    Draw.large = large
+end
+Draw.setLarge(false)
 
 function Draw.px(n) return Screen:scaleBySize(n) end
 -- the size of a finger, whatever the screen
@@ -112,7 +146,8 @@ end
 function Draw.text(bb, x, y, text, opts)
     opts = opts or {}
     if opts.max and opts.max < 1 then return { w = 0, h = 0 } end
-    local w = TextWidget:new{ text = text, face = Draw.face[opts.face or "normal"],
+    local name = opts.face or "normal"
+    local w = TextWidget:new{ text = text, bold = Draw.bold[name], face = Draw.face[name],
                               max_width = opts.max, fgcolor = opts.color }
     local size = w:getSize()
     if opts.align == "right" then x = x - size.w
@@ -129,36 +164,12 @@ local function upper(text)
     return ok and Utf8Proc.uppercase_dumb and Utf8Proc.uppercase_dumb(text) or text:upper()
 end
 
---- A caption: spaced monospace capitals, cut off at max with "…". y is the baseline.
--- opts: max, align, color. Returns its width.
+--- Measure and draw capitals with the same weight and spacing as other text.
 function Draw.caption(bb, x, y, text, opts)
     opts = opts or {}
-    local font, gap = Draw.face.caption, px(1)
-    local glyphs, w = {}, 0
-    local function glyph(char) return RenderText:getGlyph(font, ffiUtil.utf8charcode(char) or 63) end
-    local function add(g)
-        glyphs[#glyphs + 1] = g
-        w = w + g.ax + gap
-    end
-    for __, char in ipairs(util.splitToChars(upper(text))) do
-        local g = glyph(char)
-        if g then add(g) end
-    end
-    if opts.max and w - gap > opts.max then
-        local dots = glyph("…")
-        local room = opts.max - (dots and dots.ax or 0)
-        while #glyphs > 0 and w > room do w = w - table.remove(glyphs).ax - gap end
-        if dots and w <= room then add(dots) end
-    end
-    w = math.max(0, w - gap)
-    if not bb then return w end
-    if opts.align == "right" then x = x - w
-    elseif opts.align == "center" then x = x - math.floor(w / 2) end
-    for __, g in ipairs(glyphs) do
-        bb:colorblitFrom(g.bb, x + g.l, y - g.t, 0, 0, g.bb:getWidth(), g.bb:getHeight(), opts.color or Draw.ink)
-        x = x + g.ax + gap
-    end
-    return w
+    if text == "" then return 0 end
+    return Draw.text(bb, x, y, upper(text), { face = "caption", base = true,
+        max = opts.max, align = opts.align, color = opts.color }).w
 end
 
 local icons = {}

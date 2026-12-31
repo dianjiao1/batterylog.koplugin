@@ -23,7 +23,7 @@ local YEAR = 365
 Dashboard.PERIODS = {
     { days = 1, label = _("Last 24 hours"), short = _("Day") },
     { days = 7, label = _("Last 7 days"), short = _("7 days") },
-    { days = 30, label = _("Last 30 days"), short = _("30 days") },
+    { days = 30, label = _("Last 30 days"), short = _("30 days"), narrow = _("30 d") },
     { days = YEAR, label = _("Last 365 days"), short = _("Year") },
 }
 
@@ -44,7 +44,7 @@ function Dashboard.periodButtons(current, on_choose, skip, label, extra)
     for __, p in ipairs(Dashboard.PERIODS) do periods[#periods + 1] = p end
     for __, p in ipairs(periods) do
         if p.days ~= skip then
-            cells[#cells + 1] = { text = p.short, selected = p.days == current,
+            cells[#cells + 1] = { text = p.short, short = p.narrow, selected = p.days == current,
                                   tap = p.days ~= current and function(page) on_choose(p.days, page) end }
         end
     end
@@ -59,7 +59,7 @@ function Dashboard.list(title, rows)
     for i, row in ipairs(rows) do
         local button = {
             text = row.text, id = row.selected and "current" or nil, align = "left",
-            font_face = font.orig_font, font_size = font.orig_size, font_bold = false,
+            font_face = font.orig_font, font_size = font.orig_size, font_bold = Draw.bold.normal ~= false,
             callback = function()
                 UIManager:close(dialog)
                 Pages.guard(row.tap)
@@ -527,7 +527,8 @@ function Dashboard:daysPage()
                 if g and now.most > 0 then parts[#parts + 1] = { math.max(0, g.drop) / now.most, mode } end
             end
             items[i] = { label = d.ts == today and _("Today*") or os.date("%a", d.ts),
-                         short = os.date("%a", d.ts) .. (d.ts == today and "*" or ""), parts = parts, empty = not d.day,
+                         short = os.date("%a", d.ts) .. (d.ts == today and "*" or ""),
+                         narrow = d.ts == today and "*" or nil, parts = parts, empty = not d.day,
                          value = d.day and Text.percent(d.day.drop),
                          sub = d.day and Text.duration(d.day.awake and d.day.awake.secs or 0) or nil,
                          sub_style = "awake", opens = d.day and true or nil,
@@ -539,8 +540,8 @@ function Dashboard:daysPage()
         if back == 0 then legend[#legend + 1] = { label = _("* Today so far") } end
         local range = back == 0 and #now == 7 and _("Last 7 days")
             or #now == 1 and Text.date(now.to) or Text.dates(now.from, now.to, Text.shortDate)
-        if older or newer then range = T(_("%1 · Swipe for weeks"), range) end
-        local blocks = { Block.pager{ prev = older, next = newer, text = range } }
+        local text = (older or newer) and T(_("%1 · Swipe for weeks"), range) or range
+        local blocks = { Block.pager{ prev = older, next = newer, text = text, short = range } }
         local wide, chart = isWide(), nil
         if now.n == 0 then
             add(blocks, Block.text(first and first < self.since(2) and _("Nothing was recorded in this week.") or _("Nothing yet. Come back tomorrow.")))
@@ -558,7 +559,7 @@ function Dashboard:daysPage()
             chart = { Block.columns(items, 200), Block.legend(legend) }
             if not wide then add(blocks, chart[1], chart[2]) end
             add(blocks, Block.cells({
-                { caption = _("Used a day"), figure = used, unit = now.used and "%" or nil, detail = basis },
+                { caption = _("Used a day"), short = { caption = _("Per day") }, figure = used, unit = now.used and "%" or nil, detail = basis },
                 { caption = _("In use a day"), short = { caption = _("In use") }, figure = figure, unit = unit },
                 { caption = _("Most used"), figure = Text.percent(heaviest.day.drop):gsub("%%", ""), unit = "%",
                   detail = Text.day(heaviest.ts) },
@@ -687,7 +688,7 @@ function Dashboard:sleepsPage()
                   detail = T(_("lost in %1"), Text.duration(last.secs)) .. (verdict and ", " .. verdict or ""),
                   tap = function() self:sleepPage(last) end },
                 usualCell(_("In 8 hours"), night, _("lost on average")),
-                { caption = _("More than usual"), figure = tostring(unusual),
+                { caption = _("More than usual"), short = { caption = _("Unusual") }, figure = tostring(unusual),
                   unit = #sleeps == 1 and _("of 1 time") or T(_("of %1 times"), #sleeps), tap = sort("unusual") },
             })
         end
@@ -939,7 +940,7 @@ function Dashboard:overviewPage()
         local reading = a.reading and a.reading.solid and a.reading.rate > 0 and a.reading or nil
         local left = { caption = _("Reading left"), figure = "–", detail = _("needs more reading") }
         if reading and a.level then
-            left.note, left.short = T(_("%1-day avg"), a.reading_days), { note = T(_("%1d"), a.reading_days) }
+            left.note, left.short = T(_("%1-day avg"), a.reading_days), { note = T(_("%1d"), a.reading_days), caption = _("Time left") }
             local hours = a.level / reading.rate
             left.before, left.figure = hours < 1 and "<" or "≈", Text.roughly(hours)
             left.unit, left.detail = hours < 1.5 and _("hour") or _("hours"), _("days not known yet")
@@ -996,6 +997,7 @@ function Dashboard:show(opts)
     end
     -- 0 was "All time" before 0.4
     local prefs = self.prefs
+    Draw.setLarge(prefs.large_text)
     if prefs.level_days == 0 then prefs.level_days = YEAR end
     if prefs.cost_days == 0 then prefs.cost_days = YEAR end
     if prefs.explore and prefs.explore.days == 0 then prefs.explore.days = YEAR end

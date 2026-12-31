@@ -231,8 +231,14 @@ You see a message, and the page stays as it was.
 ## The pages
 
 The UI is heavily inspired by [Kobalt](https://github.com/nicoverbruggen/kobalt) by Nico Verbruggen: serif figures,
-spaced capitals, shaded bands, and black for whatever is selected. Black, gray and hatching carry the meaning, so
+monospaced capitals, shaded bands, and black for whatever is selected. Black, gray and hatching carry the meaning, so
 nothing is lost without color. Dots mark time outside KOReader. The plugin brings its own fonts and icons.
+
+**Text size.** The default adds a light stroke to the bundled fonts and uses larger captions without extra
+letter spacing. Large text increases labels, titles and row spacing. It uses IBM Plex Sans Medium and
+Mono Medium without added weight. Both sizes use the same light stroke for Instrument Serif.
+The largest figures keep their size. Both modes share the same pages. A page under Settings lays itself out
+again when it next appears if the size changed. The Tools menu also offers Large text before opening the log.
 
 **Overview never changes shape.** Every part keeps its place and size, and shows a dash until it has a value. In an
 earlier version parts came and went, which was confusing. Now only the line under the battery changes.

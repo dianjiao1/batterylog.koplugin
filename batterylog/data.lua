@@ -2,6 +2,7 @@
 -- delete. What also has to work without the pages is in main.lua's menu.
 
 local Dashboard = require("batterylog/dashboard")
+local Draw = require("batterylog/draw")
 local History = require("batterylog/history")
 local Pages = require("batterylog/page")
 local Screen = require("device").screen
@@ -184,6 +185,11 @@ function Data.settings(dashboard)
             end }
         end
         return { title = _("Settings"), blocks = {
+            switch(_("Large text"), nil, setting("large_text"), function(on, done)
+                Draw.setLarge(on)
+                prefs.large_text = on
+                done()
+            end),
             Block.band(_("Recording")),
             switch(_("Keep recording"), _("Turn it off and you keep what is already recorded."), dashboard.status().enabled,
                 function(on, done)
@@ -192,13 +198,13 @@ function Data.settings(dashboard)
                     done()
                 end),
             Block.segments(intervals, _("Check every"), nil, true),
-            switch(_("Background processes"), _("Finds the cause of a bad night. The most work for the device."), setting("processes"),
+            switch(_("Background processes"), _("Helps explain bad nights. Uses extra CPU time."), setting("processes"),
                 function(on, done)
                     dashboard.setProcesses(on)
                     done()
                 end),
             Block.band(_("Privacy")),
-            switch(_("Book titles"), _("Lets you compare books in Explore. Off keeps titles already recorded."), setting("record_titles"),
+            switch(_("Book titles"), _("Compare books in Explore. Off keeps past titles."), setting("record_titles"),
                 function(on, done)
                     prefs.record_titles = on
                     done()
