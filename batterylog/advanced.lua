@@ -263,8 +263,8 @@ function Advanced:compare(store)
             if a or b then
                 local verdict, change = nil, { caption = _("Change"), figure = "–" }
                 if a and b then
-                    local diff, err = b.rate - a.rate, math.sqrt(a.err * a.err + b.err * b.err)
-                    verdict = not (a.solid and b.solid) and _("Too little data to say")
+                    local diff, err = b.rate - a.rate, math.sqrt(a.diff_err * a.diff_err + b.diff_err * b.diff_err)
+                    verdict = not (a.comparable and b.comparable) and _("Too little data to say")
                         or math.abs(diff) <= err and _("No clear change")
                         or diff > 0 and _("Uses more than before") or _("Uses less than before")
                     change.figure = string.format("%+.2f", diff):gsub("^%-", "−")

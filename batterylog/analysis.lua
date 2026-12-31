@@ -192,18 +192,47 @@ end
 -- stretch of a minute can hardly cross a percent, so short ones count for less.
 function Analysis.error(runs) return 0.82 * math.sqrt(runs) end
 
+-- The fuel gauge counts in steps of under 0.1% and can lag a little. Taken as
+-- steps of 0.2%, a fifth of a whole percent, a stretch weighs 0.2 squared. Over
+-- a sleep it can drift as the battery cools: steps of 0.4%.
+local GAUGE_RUN, GAUGE_SLEEP = 0.04, 0.16
+local function runWeight(gauge, asleep) return not gauge and 1 or asleep and GAUGE_SLEEP or GAUGE_RUN end
+
+-- How far a total may be off for comparing it with another. A gauge that reads
+-- finer doesn't make two weeks more alike, so this goes by how much the sessions
+-- differ (two standard errors, more for a few of them). Too few, or one that
+-- outweighs the rest, can't show that, nor can whole percents: then it is nil.
+local SESSION_GAP = 1800 -- pieces of one session are alike, however often it was interrupted
+local function margin(g)
+    local n, rate = #g.sessions, g.drop / g.secs
+    if not g.gauge or n < 5 then return nil end
+    local squares, secs_squared = 0, 0
+    for __, s in ipairs(g.sessions) do
+        squares = squares + (s.drop - rate * s.secs) ^ 2
+        secs_squared = secs_squared + s.secs * s.secs
+    end
+    if g.secs * g.secs / secs_squared < 4 then return nil end
+    return math.max(Analysis.error(g.noise), (2 + 4.6 / (n - 1)) * math.sqrt(squares * n / (n - 1)))
+end
+
+local function sure(g, err) return g.secs >= HOUR and (err <= 0.3 or err <= g.rate / 4) end
+
 -- err: how far off the rate may be, in %/h. solid: good enough to act on, that
 -- is an hour or more, and either within a quarter or a small number anyway.
+-- g.noise is the runs' weight if a gauge read some of them. margin (in %, else
+-- the same as for err) is for comparing: diff_err and comparable go by it.
 function Analysis.judge(g)
     g.rate = g.drop * HOUR / g.secs
-    g.err = Analysis.error(g.runs) * HOUR / g.secs
-    g.solid = g.secs >= HOUR and (g.err <= 0.3 or g.err <= g.rate / 4)
+    g.err = Analysis.error(g.noise or g.runs) * HOUR / g.secs
+    g.margin = g.margin or Analysis.error(g.runs)
+    g.diff_err = g.margin * HOUR / g.secs
+    g.solid, g.comparable = sure(g, g.err), sure(g, g.diff_err)
     return g
 end
 
 --- opts: by (list of dimension keys, or empty for one total), filters
 --  { key = group name }, since and till (unix time), all (also unrecorded time).
---  Returns { { names, secs, drop, runs, rate, err, solid } }.
+--  Returns { { names, secs, drop, runs and what Analysis.judge adds } }.
 function Analysis.group(store, opts)
     local split, exprs, names = false, {}, {}
     for i, key in ipairs(opts.by) do
@@ -218,27 +247,41 @@ function Analysis.group(store, opts)
     -- as long. A run is an unbroken stretch in one group.
     local groups, list = {}, {}
     local function endRun(g)
-        if g.run >= 600 then g.runs = g.runs + 1
-        else g.short_runs, g.short_secs = g.short_runs + 1, g.short_secs + g.run end
-        g.run = 0
+        local weight = runWeight(g.run_gauge, g.asleep)
+        if g.run >= 600 then g.runs, g.noise = g.runs + 1, g.noise + weight
+        else
+            g.short_runs, g.short_secs = g.short_runs + 1, g.short_secs + g.run
+            g.short_noise = g.short_noise + weight
+        end
+        g.gauge = g.gauge and g.run_gauge
+        g.run, g.run_gauge = 0, true
     end
-    store:each(pieces(opts, split) .. string.format(" SELECT id, secs * frac, drop_pct * frac, %s FROM part WHERE %s ORDER BY id%s",
+    store:each(pieces(opts, split) .. string.format(" SELECT id, secs * frac, drop_pct * frac, used_gauge, s, e, mode = 'sleep', %s FROM part WHERE %s ORDER BY id%s",
             table.concat(exprs, ", "), where(opts), split and ", s" or ""), function(v)
-        local id, secs, key = v[1], v[2], v[5] and v[4] .. "\n" .. v[5] or v[4]
+        local id, secs, key = v[1], v[2], v[9] and v[8] .. "\n" .. v[9] or v[8]
         local g = groups[key]
         if not g then
-            g = { names = { v[4], v[5] }, secs = 0, drop = 0, run = 0, runs = 0, short_runs = 0, short_secs = 0, last = id }
+            g = { names = { v[8], v[9] }, secs = 0, drop = 0, run = 0, run_gauge = true, runs = 0, noise = 0,
+                  short_runs = 0, short_noise = 0, short_secs = 0, sessions = {}, gauge = true, last = id }
             groups[key], list[#list + 1] = g, g
         end
         if id - g.last > 1 then endRun(g) end
+        if not g.last_end or math.abs(v[5] - g.last_end) > SESSION_GAP then
+            g.sessions[#g.sessions + 1] = { secs = 0, drop = 0 }
+        end
+        local session = g.sessions[#g.sessions]
+        session.secs, session.drop, g.last_end = session.secs + secs, session.drop + v[3], v[6]
         g.last, g.run, g.secs, g.drop = id, g.run + secs, g.secs + secs, g.drop + v[3]
+        g.run_gauge, g.asleep = g.run_gauge and v[4] == 1, v[7] == 1
     end)
     local result = {}
     for __, g in ipairs(list) do
         endRun(g)
         if g.secs >= 60 then -- a few seconds of something say nothing
-            local short = math.min(g.short_runs, 6 * math.max(g.drop, 1) * g.short_secs / g.secs)
-            result[#result + 1] = Analysis.judge{ names = g.names, secs = g.secs, drop = g.drop, runs = g.runs + short }
+            local most = 6 * math.max(g.drop, 1) * g.short_secs / g.secs
+            g.runs, g.noise = g.runs + math.min(g.short_runs, most), g.noise + math.min(g.short_noise, most)
+            result[#result + 1] = Analysis.judge{ names = g.names, secs = g.secs, drop = g.drop, runs = g.runs,
+                noise = g.noise, margin = margin(g) }
         end
     end
     table.sort(result, function(a, b)
@@ -309,16 +352,18 @@ end
 function Analysis.timeline(store, from, to, step)
     local list, last = {}, nil
     store:each(string.format([[
-        SELECT id, start_ts, end_ts, secs, mode, charging, batt_start, batt_end, drop_pct, fl_pct, wifi
+        SELECT id, start_ts, end_ts, secs, mode, charging, batt_start, batt_end, drop_pct, fl_pct, wifi, %s
         FROM intervals WHERE %s AND end_ts >= start_ts
-        AND batt_start IS NOT NULL AND batt_end IS NOT NULL ORDER BY id]], between(from, to)), function(v)
+        AND batt_start IS NOT NULL AND batt_end IS NOT NULL ORDER BY id]],
+        step and "0" or "used_gauge", between(from, to)), function(v) -- the source is one more lookup a row
         local state = v[6] == 1 and "charging" or v[5]
         if step and last and last.state == state and v[1] == last.last_id + 1 and v[3] - last.start_ts <= step then
             last.last_id, last.end_ts, last.batt_end = v[1], v[3], v[8]
             last.secs, last.drop_pct = last.secs + v[4], last.drop_pct + v[9]
         else
             last = { id = v[1], last_id = v[1], state = state, start_ts = v[2], end_ts = v[3], secs = v[4],
-                     batt_start = v[7], batt_end = v[8], drop_pct = v[9], fl_pct = v[10], wifi = v[11] }
+                     batt_start = v[7], batt_end = v[8], drop_pct = v[9], fl_pct = v[10], wifi = v[11],
+                     gauge = v[12] == 1 }
             list[#list + 1] = last
         end
     end)
@@ -346,9 +391,11 @@ function Analysis.stretches(timeline, key)
         if last and k == last_key and r.id == last_id + 1 then
             last.end_ts, last.batt_end = r.end_ts, r.batt_end
             last.secs, last.drop = last.secs + r.secs, last.drop + r.drop_pct
+            if not r.gauge then last.noise = 1 end
         else
             last = { state = r.state, start_ts = r.start_ts, end_ts = r.end_ts, secs = r.secs, drop = r.drop_pct,
-                     batt_start = r.batt_start, batt_end = r.batt_end, fl_pct = r.fl_pct, wifi = r.wifi, runs = 1 }
+                     batt_start = r.batt_start, batt_end = r.batt_end, fl_pct = r.fl_pct, wifi = r.wifi, runs = 1,
+                     noise = runWeight(r.gauge, r.state == "sleep") }
             list[#list + 1] = last
         end
         last_key, last_id = k, r.last_id
@@ -392,6 +439,7 @@ function Analysis.sleeps(store, since)
             list[#list + 1] = last
         end
         last.full = r.used_gauge == 1 and r.charge_full or nil
+        last.noise = math.max(last.noise or 0, runWeight(last.full, true))
         last.charge_end = last.full and r.charge - r.drop_pct * r.charge_full / 100
     end
     local sleeps, rates = {}, {}
@@ -511,7 +559,7 @@ local LIGHT_BANDS = {} -- name to place in LIGHT
 for i, l in ipairs(LIGHT) do LIGHT_BANDS[l[2]] = i end
 local ENOUGH = 2 * HOUR -- on both sides, counting only what can be compared
 
--- strata: list of { high, low }, each { secs, drop, runs }: the two sides with
+-- strata: list of { high, low }, each { secs, drop, var (margin squared) }: the two sides with
 -- everything else alike. The extra cost is the average difference within them.
 local function matched(strata)
     local weight, sum, var = 0, 0, 0
@@ -520,9 +568,8 @@ local function matched(strata)
         local a, b = pair[1], pair[2]
         if a.secs >= 900 and b.secs >= 900 then
             local w = a.secs * b.secs / (a.secs + b.secs)
-            local ea, eb = Analysis.error(a.runs) / a.secs, Analysis.error(b.runs) / b.secs
             weight, sum = weight + w, sum + w * (a.drop / a.secs - b.drop / b.secs)
-            var = var + w * w * (ea * ea + eb * eb)
+            var = var + w * w * (a.var / (a.secs * a.secs) + b.var / (b.secs * b.secs))
             r.high, r.low = r.high + a.secs, r.low + b.secs
         end
     end
@@ -539,15 +586,18 @@ function Analysis.extra(store, since)
     local cells = {}
     for band_no = 1, #LIGHT do
         cells[band_no] = {}
-        for wifi = 0, 1 do cells[band_no][wifi] = { secs = 0, drop = 0, runs = 0 } end
+        for wifi = 0, 1 do cells[band_no][wifi] = { secs = 0, drop = 0, var = 0 } end
     end
     local function add(to, from)
-        to.secs, to.drop, to.runs = to.secs + from.secs, to.drop + from.drop, to.runs + from.runs
+        to.secs, to.drop, to.var = to.secs + from.secs, to.drop + from.drop, to.var + from.var
     end
     for __, g in ipairs(Analysis.group(store, { by = { "brightness", "wifi" }, since = since,
             filters = Analysis.reading() })) do
         local b = LIGHT_BANDS[g.names[1]]
-        if b and g.names[2] ~= "?" then add(cells[b][g.names[2] == "off" and 0 or 1], g) end
+        if b and g.names[2] ~= "?" then
+            g.var = g.margin * g.margin
+            add(cells[b][g.names[2] == "off" and 0 or 1], g)
+        end
     end
     local strata = {}
     for b = 1, #LIGHT do strata[#strata + 1] = { cells[b][1], cells[b][0] } end
@@ -556,7 +606,7 @@ function Analysis.extra(store, since)
     for i = 1, #LIGHT - 1 do -- the bands above the i-th against the rest
         strata = {}
         for w = 0, 1 do
-            local high, low = { secs = 0, drop = 0, runs = 0 }, { secs = 0, drop = 0, runs = 0 }
+            local high, low = { secs = 0, drop = 0, var = 0 }, { secs = 0, drop = 0, var = 0 }
             for b = 1, #LIGHT do add(b > i and high or low, cells[b][w]) end
             strata[#strata + 1] = { high, low }
         end

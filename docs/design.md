@@ -54,6 +54,16 @@ stretches a number is built from, the larger the error. *Advanced* shows it as Â
 too early to tell when a number covers less than an hour, or when its error exceeds both 0.3 % an hour and a quarter
 of the number itself. *Used per hour* in *Overview* is the exception: it appears after 10 minutes, marked as rough.
 
+Where the fuel gauge was used, a stretch counts for much less. The gauge's own steps are 0.05 to 0.07% on the
+Paperwhite and the Libra Colour. It is taken to read in steps of 0.2% to cover its lag, and of 0.4% over a sleep: on
+the Libra Colour two of 18 sleeps ended with 0.2 and 0.3% more charge than they began with.
+
+**Comparing.** A finer reading doesn't make two weeks more alike. With a gauge, *Compare periods* and the tips in
+*Causes* therefore go by how much separate sessions differ. Pieces less than 30 minutes apart are one session, because
+they share a book, a light and a room. This needs five sessions, none of which outweighs the rest. With fewer, and
+without a gauge, the margin is the one for whole percents. In simulated records without any real difference, counting
+every stretch by itself claimed one in up to 41% of cases.
+
 **Two readings of one battery.** The fuel gauge and the whole percentage can fall at different times. Counting
 both would count the same drop twice. From one charge to the next, the plugin uses one reading throughout,
 even if you choose a shorter period.

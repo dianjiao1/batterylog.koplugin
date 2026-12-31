@@ -1316,6 +1316,74 @@ test("how sure: an hour in one stretch is known to 0.82% an hour", function()
     near(Analysis.judge{ secs = 2 * HOUR, drop = 5, runs = 4 }.err, 0.82)
 end)
 
+-- Stretches of 20 minutes, one per rate (%/h), with 46 minutes in the library between.
+local function stretchesOf(rates, gauge, fields, pause)
+    local store, at = history()
+    local charge = 1e6
+    local function go(secs, reason, more)
+        more.batt, more.charge_now, more.charge_full = math.ceil(charge / 1e4), gauge and charge or nil, gauge and 1e6 or nil
+        at(secs, reason, more)
+    end
+    go(0, "start", { context = "library" })
+    for _, rate in ipairs(rates) do
+        go(60, "screen", { context = "reader", wifi = fields and fields(rate) or 0 })
+        for _ = 1, 10 do
+            charge = charge - rate * 1e4 / 30
+            go(120, "tick", {})
+        end
+        go(0, "screen", { context = "library" })
+        go(pause or 45 * 60, "screen", {})
+    end
+    return store
+end
+
+test("how sure: a gauge is finer than whole percents, and both are measured the same", function()
+    local function reading(gauge)
+        return Analysis.total(stretchesOf({ 3, 3, 3, 3, 3, 3 }, gauge), { filters = Analysis.reading() })
+    end
+    local gauge, whole = reading(true), reading(false)
+    near(gauge.rate, 3)
+    near(gauge.err, whole.err / 5)
+    same(gauge.solid, true)
+    same(whole.solid, false)
+    near(whole.diff_err, whole.err, "without a gauge, nothing changes")
+end)
+
+test("how sure: comparing goes by how much the sessions differ", function()
+    local function reading(rates, pause)
+        return Analysis.total(stretchesOf(rates, true, nil, pause), { filters = Analysis.reading() })
+    end
+    local alike, varied, wild = reading{ 3, 3, 3, 3, 3, 3 }, reading{ 2.6, 3.4, 2.6, 3.4, 2.6, 3.4 }, reading{ 0, 9, 0, 9, 0, 9 }
+    near(alike.diff_err, alike.err)
+    assert(varied.diff_err > 2 * varied.err, varied.diff_err)
+    same(wild.solid, true, "the average itself is well known")
+    same(wild.comparable, false)
+    near(reading({ 3, 3, 3 }).diff_err, 0.82 * math.sqrt(3), "too few sessions")
+    near(reading({ 3, 3, 3, 3, 3, 3 }, 60).diff_err, 0.82 * math.sqrt(6) / 2, "one session in six pieces is one")
+end)
+
+test("how sure: one long session with a few looks isn't five sessions", function()
+    local store, at, row = history()
+    at(0, "start", { context = "library", charge_now = 900000, charge_full = 1000000 })
+    for _, minutes in ipairs({ 240, 1, 1, 1, 1 }) do
+        at(HOUR, "screen", { context = "reader" })
+        at(minutes * 60, "screen", { context = "library", charge_now = row.charge_now - minutes * 500 })
+    end
+    local g = Analysis.total(store, { filters = Analysis.reading() })
+    near(g.margin, Analysis.error(g.runs))
+end)
+
+test("causes: a gauge shows what Wi-Fi costs in the hours that whole percents need more of", function()
+    local rates = { 2, 5, 2, 5, 2, 5, 2, 5, 2, 5, 2, 5, 2, 5 }
+    local function wifi(gauge)
+        return Analysis.extra(stretchesOf(rates, gauge, function(rate) return rate == 5 and 2 or 0 end), 0).wifi
+    end
+    local gauge, whole = wifi(true), wifi(false)
+    near(gauge.extra, 3)
+    same(gauge.matters, true)
+    same(whole.enough, false)
+end)
+
 test("sleeps: weeks in a drawer count, asleep or switched off", function()
     for _, mode in ipairs({ "sleep", "closed" }) do
         local store, at = history(NOW - 27 * DAY)
