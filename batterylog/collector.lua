@@ -62,7 +62,7 @@ local function findBattery()
     return battery_dir
 end
 
-local function readLevel(row, powerd)
+local function readLevel(row, powerd, dir)
     local batt = try(function() return powerd:getCapacityHW() end)
     -- 0 is what a failed read gives, and a flat device runs nothing
     if batt and batt > 0 then row.batt = batt end
@@ -71,11 +71,21 @@ local function readLevel(row, powerd)
     if row.batt == 100 and row.charging == 0 and try(function() return powerd:isCharged() end) then
         row.charging = 1
     end
+    -- KOReader looks for the battery by name and says 0 if a firmware renamed it
+    -- (Kobo firmware 6, before KOReader knew). Then its "charging" is a guess too.
+    if not row.batt and dir then
+        local level, status = readNumber(dir .. "/capacity"), readLine(dir .. "/status")
+        if level and level > 0 and level <= 100 then
+            row.batt = level
+            if status == "Charging" or status == "Full" then row.charging = 1
+            elseif status == "Discharging" or status == "Not charging" then row.charging = 0 end
+        end
+    end
 end
 
 local function readBattery(row, powerd)
-    readLevel(row, powerd)
     local dir = findBattery()
+    readLevel(row, powerd, dir)
     if not dir then return end
     -- fuel-gauge readings, finer than whole percent where the kernel has them
     row.charge_now = readNumber(dir .. "/charge_now")   -- uAh
@@ -116,7 +126,7 @@ local attributes = {
 function Collector.batteryInfo()
     local dir = findBattery()
     local info = { dir = dir, fields = attributes, raw = {}, ts = os.time() }
-    readLevel(info, try(function() return require("device"):getPowerDevice() end))
+    readLevel(info, try(function() return require("device"):getPowerDevice() end), dir)
     if not dir then return info end
     for _, key in ipairs(attributes) do
         local raw = readLine(dir .. "/" .. key)
@@ -129,9 +139,6 @@ function Collector.batteryInfo()
         end
     end
     if info.temp then info.temp = info.temp / 10 end
-    if not info.batt and info.capacity and info.capacity >= 0 and info.capacity <= 100 then
-        info.batt = info.capacity
-    end
     for _, key in ipairs({ "cycle_count", "battery_cycle" }) do
         local n = info[key]
         if n and n >= 0 and n % 1 == 0 then info.cycles = n break end

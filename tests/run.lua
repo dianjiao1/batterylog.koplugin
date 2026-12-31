@@ -257,10 +257,22 @@ test("collector: battery, processor time and processes from the system's files",
             powerd = { fl_intensity = 6, fl_max = 24, isFrontlightOn = function() return lit end,
                        getCapacityHW = function() return 0 end } }
         row = Collector.read(env)
-        same(row.batt, nil, "a level of 0 is a failed read")
+        same(row.batt, 61, "a level of 0 is a failed read: the kernel's own is used")
         same(row.charging, nil, "charging, which can't be read here")
         same(row.fl_pct, 25, "light")
         same(row.wifi, 2, "Wi-Fi connected")
+        env.powerd.isCharging = function() return true end -- what it says when it can't tell
+        put(bat .. "status", "Discharging\n")
+        same(Collector.read(env).charging, 0, "charging, by the kernel")
+        put(bat .. "capacity", "0\n")
+        same(Collector.read(env).batt, nil, "no level anywhere")
+        local device = require("device")
+        local before = device.getPowerDevice
+        device.getPowerDevice = function() return env.powerd end
+        info = Collector.batteryInfo()
+        device.getPowerDevice = before
+        same(info.batt, nil, "nor in Battery health")
+        put(bat .. "capacity", "61\n")
         lit, connected = false, false
         row = Collector.read(env)
         same(row.fl_pct, 0, "light off")
