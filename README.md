@@ -132,7 +132,7 @@ Choose **Charge** in **Level**. The chart starts when you last plugged the devic
 you unplugged it and what it has used since. Once it has used 20%, you also see how long a full charge would last.
 The arrow goes back to earlier charges.
 
-<img src="screenshots/level-charge.png" width="260" alt="Plugged in 20:05 at 13%, unplugged 21:25. 24 hours since then, used 20%; a full charge lasts 5.1 days">
+<img src="screenshots/level-charge.png" width="260" alt="Plugged in 20:05 at 13%, unplugged 21:25. 24 hours since then, used 20%; a full charge lasts 5 days">
 
 ### "Did that update make it worse?"
 
