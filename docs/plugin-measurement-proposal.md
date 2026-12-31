@@ -17,7 +17,7 @@ two-minute windows. Kobo tests showed no need for that, see below.
   a bar and one figure. The others share a row that opens the rest. Tapping a plugin opens its own page with a chart.
 - **No color.** Bars use the black `charted` style. There is only one kind of bar, so color would say nothing, and
   black avoids the color refresh.
-- **A switch:** "Measure plugins", at the bottom once there is something to show, as it is rarely touched.
+- **A switch:** "Measure plugins and patches", at the bottom once there is something to show, as it is rarely touched.
 - **A period:** week, month or year. The list has each plugin's CPU time. Its own page
   adds its share, event and callback counts and a chart by day, by five days, or by month for a year.
 - **Two views:** *While reading* gives CPU per measured hour of reading. *Everything else* gives totals only, since
@@ -25,7 +25,7 @@ two-minute windows. Kobo tests showed no need for that, see below.
 - **Coverage:** "Measured 5 h of 7 h read". Days without measurement are gaps, not zeros.
 - **Little data:** below 10 measured minutes, keep the layout and say that the order may change.
 - **Battery:** one rough estimate for all plugins together, and one on each plugin's page. See below.
-- **Limits:** core code, patches and background processes aren't measured. The README says so, not the page.
+- **Limits:** patches share the ranking but only scheduled callbacks count. Core code and background processes have no rows.
 
 Show units that keep short durations readable, including values below 1 ms.
 
@@ -54,12 +54,12 @@ One new table. Existing tables and the `intervals` view don't change.
 | --- | --- |
 | `day` | Local date as a number, such as 20270131 |
 | `context` | `reading` or `other` |
-| `plugin` | Directory name, or empty for the row that holds the measured time |
+| `plugin` | Plugin directory name, `patches/filename.lua`, or empty for the row that holds the measured time |
 | `secs` | Measured time, only in that row |
 | `events`, `callbacks`, `cpu_us` | Totals |
 
 The key is day, context and plugin. A write adds to the row if it exists. The row with the measured time shows that
-a day was measured even if no plugin did anything. Store no function names, source paths, book data or single calls.
+a day was measured even if no plugin did anything. Store no function names, absolute paths, book data or single calls.
 
 **Size.** On synthetic data, a year took 0.5 MB with 12 active plugins and 1.5 MB with 40. One row per plugin and
 battery sample would take about 7 MB with 12 plugins and an hour of reading a day. It would let you compare plugin

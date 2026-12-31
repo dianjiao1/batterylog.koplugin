@@ -182,7 +182,7 @@ function CpuLoad:onSpaceHeaterStart() guarded(start)(self.ui, true) end
 function CpuLoad:ask()
     local log = G_reader_settings:readSetting("batterylog") or {}
     local todo = {}
-    if not log.plugins then todo[#todo + 1] = "• Measure plugins is off (Battery log → Advanced → Plugin activity)" end
+    if not log.plugins then todo[#todo + 1] = "• Measure plugins and patches is off (Battery log → Advanced → Plugins and patches)" end
     if Device:getPowerDevice():isCharging() then todo[#todo + 1] = "• It is charging" end
     local dialog
     local function button(text, fn)

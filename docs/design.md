@@ -144,7 +144,7 @@ next sample.
 **Bluetooth.** The plugin asks the Kindle's Bluetooth service or reads the kernel's radio switches. Neither has been
 checked on a device.
 
-## Plugin activity
+## Plugins and patches
 
 Off by default. While it's on, `batterylog/activity.lua` counts the events and callbacks of each plugin and adds up
 their CPU time. It adds no timer, and stopping puts back KOReader's handlers and queued actions. It starts on the
@@ -152,13 +152,14 @@ tick after the plugin loads, because KOReader lists the plugin's own handlers on
 
 KOReader wraps plugin event handlers in a shared sandbox. Time calls through that sandbox, including direct input
 events. For scheduled functions, also those queued before the start, use the defining .koplugin directory to
-identify the plugin. Weak caches let completed callbacks go. Cancellation checks both the wrapped function and the
-original.
+identify the plugin. For functions defined directly in the patches directory, store only `patches/filename.lua`
+in the same plugin column. The slash keeps these keys distinct from plugin directory names. Weak caches let completed
+callbacks go. Cancellation checks both the wrapped function and the original.
 
 Read `os.clock` before and after each call. KOReader runs in one thread, so this is that thread's CPU time. On
 32-bit devices it wraps after 36 minutes of CPU, and the one call that spans the wrap goes untimed. Subtract nested
-measured calls so they count once. Work in core functions called synchronously is included. Background processes,
-patches and KOReader itself are not.
+measured calls so they count once. Work in core functions called synchronously is included. Background processes
+and KOReader itself are not timed separately. Patch startup and method overrides have no hooks of their own.
 
 At each battery sample, the recorder moves the totals to the day's row in memory and sets them to zero in place,
 because wrapped callbacks hold on to their row. The time since the last sample counts as reading or as everything

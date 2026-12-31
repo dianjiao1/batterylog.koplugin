@@ -38,8 +38,17 @@ local function cell(caption, secs, hourly, detail)
     return { caption = caption, figure = figure, unit = unit and hourly and T(_("%1 an hour"), unit) or unit, detail = detail }
 end
 
+local function patchFile(name)
+    return name:match("^patches/(.+%.lua)$")
+end
+
 -- the name in KOReader's list of plugins, or of the folder if it's gone
 local function title(name)
+    local file = patchFile(name)
+    if file then
+        local label = file:gsub("%.lua$", ""):gsub("^%d+%-", ""):gsub("[-_]", " ")
+        return (label:gsub("^%l", string.upper))
+    end
     local loaded = require("pluginloader").loaded_plugins
     local fullname = loaded and loaded[name] and loaded[name].fullname
     return type(fullname) == "string" and fullname or name
@@ -102,7 +111,7 @@ function Plugins.one(dashboard, name)
                         parts = s.rate and { { most > 0 and s.rate / most or 0, s.secs >= ENOUGH and "charted" or "rough" } } }
         end
         local cells = { cell(_("While reading"), rate, true, all.reading.cpu > 0
-            and T(_("%1 of plugin CPU"), Text.percent(100 * reading.cpu / all.reading.cpu)) or nil) }
+            and T(_("%1 of measured CPU"), Text.percent(100 * reading.cpu / all.reading.cpu)) or nil) }
         cells[2] = battery(dashboard.device_name, rate, _("% an hour"))
         cells[#cells + 1] = cell(_("Everything else"), all.other.secs > 0 and other.cpu or nil, false, _("in all"))
         local blocks = {
@@ -116,9 +125,14 @@ function Plugins.one(dashboard, name)
         if missing then notes[#notes + 1] = _("Dashed: not measured.") end
         if #notes > 0 then blocks[#blocks + 1] = Block.text(table.concat(notes, " "), { face = "small" }) end
         blocks[#blocks + 1] = Block.band(_("Calls while reading"), T(_("%1 measured"), Text.hours(all.reading.secs)))
-        blocks[#blocks + 1] = Block.row{ text = _("Events"), value = Text.count(reading.events) }
-        blocks[#blocks + 1] = Block.row{ text = _("Callbacks"), value = Text.count(reading.callbacks) }
-        return { title = title(name), subtitle = Dashboard.periodLabel(days), blocks = blocks }
+        local file = patchFile(name)
+        if file then
+            blocks[#blocks + 1] = Block.row{ text = _("Scheduled callbacks"), value = Text.count(reading.callbacks) }
+        else
+            blocks[#blocks + 1] = Block.row{ text = _("Events"), value = Text.count(reading.events) }
+            blocks[#blocks + 1] = Block.row{ text = _("Callbacks"), value = Text.count(reading.callbacks) }
+        end
+        return { title = file or title(name), subtitle = Dashboard.periodLabel(days), blocks = blocks }
     end)
 end
 
@@ -128,6 +142,7 @@ local function ranked(dashboard, group, hours, first, last)
     for i = first, last do
         local r = group[i]
         bars[#bars + 1] = Block.bar{ label = title(r.plugin), note = cpu(r.cpu / hours),
+            tag = patchFile(r.plugin) and _("Patch"),
             parts = { { r.cpu / math.max(group[1].cpu, 1e-9), "charted" } },
             tap = function() Plugins.one(dashboard, r.plugin) end }
     end
@@ -144,25 +159,25 @@ function Plugins.show(dashboard)
         local function add(b) blocks[#blocks + 1] = b end
         local function switch()
             add(Block.band(_("Recording")))
-            add(Block.row{ text = _("Measure plugins"), switch = on, tap = function(page)
+            add(Block.row{ text = _("Measure plugins and patches"), switch = on, tap = function(page)
                 dashboard.setPlugins(not on)
                 page:rebuild()
             end, sub = on and not status.enabled and _("Waiting: recording is off")
                 or on and status.plugins_unsupported and _("Not possible in this version of KOReader")
-                or _("Adds a little work to every plugin call") })
+                or _("For patches, only scheduled callbacks count.") })
         end
         if not on and all.reading.secs + all.other.secs == 0 then
             switch()
-            add(Block.statement({ { _("See how much work your plugins do"), "row" },
+            add(Block.statement({ { _("See how much CPU time plugins and patches use"), "row" },
                 { _("Turn this on and read as usual. You can leave it on.") } }, true))
-            return { title = _("Plugin activity"), blocks = blocks }
+            return { title = _("Plugins and patches"), blocks = blocks }
         end
 
         local group = elsewhere and all.other or all.reading
         local hours = elsewhere and 1 or group.secs / HOUR -- a total, or for each hour
         local total = group.secs > 0 and group.cpu / hours or nil
         local time, unit = Text.split(Text.hours(group.secs))
-        local cells = { cell(_("All plugins"), total, not elsewhere, _("processor time")) }
+        local cells = { cell(_("Combined"), total, not elsewhere, _("processor time")) }
         cells[2] = battery(dashboard.device_name, total, elsewhere and "%" or _("% an hour"))
         local detail = _("not reading")
         if not elsewhere then
@@ -180,7 +195,7 @@ function Plugins.show(dashboard)
         end
         add(Block.segments({ scope(_("While reading"), "reading"), scope(_("Everything else"), "other") }, _("During"), true))
         add(periods(prefs))
-        add(Block.band(_("Plugin"), elsewhere and _("CPU in all") or _("CPU per hour of reading")))
+        add(Block.band(_("Activity"), elsewhere and _("CPU in all") or _("CPU per hour of reading")))
         if group.secs > 0 and group.secs < ENOUGH then
             add(Block.text(_("Too little to go by yet. The order may change."), { face = "small", rule = true }))
         end
@@ -190,16 +205,16 @@ function Plugins.show(dashboard)
             if last < #group then
                 local rest = 0
                 for i = last + 1, #group do rest = rest + group[i].cpu end
-                add(Block.row{ text = T(_("%1 more plugins"), #group - last), value = cpu(rest / hours), tap = function()
+                add(Block.row{ text = T(_("%1 more"), #group - last), value = cpu(rest / hours), tap = function()
                     Dashboard.open(function()
-                        return { title = _("More plugins"), subtitle = Dashboard.periodLabel(days),
+                        return { title = _("More activity"), subtitle = Dashboard.periodLabel(days),
                                  blocks = ranked(dashboard, group, hours, last + 1, #group) }
                     end)
                 end })
             end
         end
         switch()
-        return { title = _("Plugin activity"), subtitle = Dashboard.periodLabel(days), blocks = blocks }
+        return { title = _("Plugins and patches"), subtitle = Dashboard.periodLabel(days), blocks = blocks }
     end)
 end
 

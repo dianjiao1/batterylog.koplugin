@@ -3729,10 +3729,25 @@ test("activity: nested CPU, pending callbacks, cancellation and teardown", funct
         return got
     end
     local cb = loadstring("return function(f, ...) return f(...) end", "@plugins/light.koplugin/test.lua")()
+    local patch = loadstring("return function(f) f() end", "@/home/test/patches/2-light.lua")()
+    ui:schedule(1, patch)
     ui:schedule(1, cb)
     assert(not Activity.start(ui, {}))
     same(ui.schedule, schedule)
     local s = assert(Activity.start(ui, box, function() return now end))
+    ui._task_queue[1].action(function() now = now + 3 end)
+    local measured = taken(s)["patches/2-light.lua"]
+    same(measured.callbacks, 1) same(measured.cpu, 3) same(measured.events, 0)
+    assert(ui:unschedule(patch))
+    local relative = loadstring("return function() end", "@patches/2-light.lua")()
+    local unrelated = loadstring("return function() end", "@otherpatches/2-light.lua")()
+    ui:schedule(2, relative)
+    ui:schedule(2, unrelated)
+    ui._task_queue[2].action()
+    same(taken(s)["patches/2-light.lua"].callbacks, 1)
+    same(ui._task_queue[3].action, unrelated)
+    assert(ui:unschedule(relative))
+    assert(ui:unschedule(unrelated))
     assert(ui._task_queue[1].action ~= cb, "queued before it began")
     ui:schedule(2, cb)
     assert(ui:unschedule(cb))
@@ -3901,28 +3916,53 @@ test("plugins: the pages rank them, say what was measured and turn measuring on 
     open(newStore(), prefs)
     Dashboard.setPlugins = function(on) prefs.plugins = on end
     Dashboard:goTo("advanced")
-    has(touch("Plugin activity"), "See how much work your plugins do")
-    has(touch("Measure plugins"), "Nothing measured yet.")
+    has(touch("Plugins and patches"), "See how much CPU time plugins and patches use")
+    has(touch("Measure plugins and patches"), "Nothing measured yet.")
     same(prefs.plugins, true)
     Env.closeAll()
 
     open(pluginWeek(), prefs)
     Dashboard.setPlugins = function(on) prefs.plugins = on end
     Dashboard:goTo("advanced")
-    local text = touch("Plugin activity")
+    local text = touch("Plugins and patches")
     has(text, "Live light") has(text, "30 ms") has(text, "10 ms")
-    has(text, "All plugins") has(text, "ms an hour") has(text, "of reading")
+    has(text, "Combined") has(text, "ms an hour") has(text, "of reading")
     assert(not text:find("rough estimate"), "no factor for this device")
     assert(not text:find("sync"))
     has(touch("Everything else"), "2.1")
     touch("While reading")
     Dashboard.device_name = "Kobo_monza"
     text = touch("Live light")
-    has(text, "75% of plugin CPU") has(text, "600") has(text, "<0.01") has(text, "rough estimate")
+    has(text, "75% of measured CPU") has(text, "600") has(text, "<0.01") has(text, "rough estimate")
     has(text, "Dashed: not measured.") assert(not text:find("Outlined"))
     for _, period in ipairs({ "30 days", "Year", "7 days" }) do has(touch(period), "CPU per hour of reading") end
     Env.closeAll()
     Dashboard.setPlugins = nil
+    package.loaded.pluginloader = loader
+end)
+
+test("plugins: rank patch callbacks with plugins and omit patch events", function()
+    local loader = package.loaded.pluginloader
+    package.loaded.pluginloader = {}
+    local store = newStore()
+    addWork(store, NOW, "reading", 3600, {
+        reader = { 4, 0, 0.1 }, ["patches/2-test-light.lua"] = { 0, 37, 0.3 },
+    })
+    store:flush()
+    open(store, { plugins = true })
+    Dashboard:goTo("advanced")
+    local text = touch("Plugins and patches")
+    has(text, "Patch") has(text, "300 ms")
+    assert(text:find("Test light", 1, true) < text:find("reader", 1, true))
+    text = touch("Test light")
+    has(text, "2-test-light.lua") has(text, "75% of measured CPU")
+    has(text, "Scheduled callbacks") has(text, "37")
+    assert(not text:find("Events"))
+    inFolder(function(dir)
+        Analysis.export(store, dir, "device")
+        has(readCsv(dir, "plugins"), "patches/2-test-light.lua")
+    end)
+    Env.closeAll()
     package.loaded.pluginloader = loader
 end)
 
@@ -3932,15 +3972,19 @@ test("plugins: the smallest share a row, unless there's only one of them", funct
     for count, folded in pairs({ [6] = false, [8] = true }) do
         local store, work = newStore(), {}
         for i = 1, count do work["plugin" .. i] = { 1, 0, 0.01 * (count + 1 - i) } end
+        if folded then
+            work.plugin8 = nil
+            work["patches/2-last.lua"] = { 0, 1, 0.01 }
+        end
         addWork(store, NOW, "reading", 1800, work)
         store:flush()
         open(store, { plugins = true })
         Dashboard:goTo("advanced")
-        local text = touch("Plugin activity")
+        local text = touch("Plugins and patches")
         same(text:find("plugin6", 1, true) == nil, folded)
         if folded then
-            text = touch("3 more plugins")
-            has(text, "plugin6") has(text, "plugin8")
+            text = touch("3 more")
+            has(text, "plugin6") has(text, "Patch") has(text, "Last")
             assert(not text:find("plugin5", 1, true))
         end
         Env.closeAll()

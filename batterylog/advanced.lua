@@ -389,7 +389,7 @@ function Advanced:export()
             Block.row{ text = "intervals.csv", sub = _("Activity and battery drain") },
             Block.row{ text = "samples.csv", sub = _("Device readings") },
             Block.row{ text = "processes.csv", sub = _("Process names and processor time") },
-            Block.row{ text = "plugins.csv", sub = _("Plugin names and processor time per day") },
+            Block.row{ text = "plugins.csv", sub = _("Plugin and patch names, daily CPU time") },
             Block.text(T(_("Includes device information and activity times. Existing CSV files with these names in %1 will be replaced."), dir)),
             Block.segments{
                 { text = _("Cancel"), tap = function(page) page:onClose() end },
@@ -423,7 +423,7 @@ function Advanced:show(dashboard)
             Block.row{ text = _("Compare periods"), tap = function() self:compare() end },
             Block.band(_("What uses battery")),
             Block.row{ text = _("Explore"), tap = function() self:explore() end },
-            Block.row{ text = _("Plugin activity"), tap = function() require("batterylog/plugins").show(dashboard) end },
+            Block.row{ text = _("Plugins and patches"), tap = function() require("batterylog/plugins").show(dashboard) end },
             Block.row{ text = _("Background processes"), tap = function() self:processes() end },
             Block.band(_("Records and settings")),
             Block.row{ text = _("Measurements"), tap = function()

@@ -6,7 +6,7 @@ local Text = require("batterylog/text")
 local _ = require("batterylog/gettext")
 local Block = {}
 
---- A bar across: label, note, parts ({ { share (0 to 1), style } }, end to end), tap
+--- A bar across: label, optional tag, note, parts ({ { share (0 to 1), style } }, end to end), tap
 function Block.bar(b)
     return {
         tap = b.tap,
@@ -21,7 +21,13 @@ function Block.bar(b)
             local inner = right - left
             local note = Draw.text(bb, right, top + px(26), b.note,
                 { base = true, face = "small", align = "right", max = math.floor(inner * 0.66) })
-            Draw.text(bb, left, top + px(26), b.label, { base = true, max = inner - note.w - px(8) })
+            local label_x = left
+            if b.tag then
+                local w = Draw.caption(bb, left + px(5), top + px(24), b.tag) + px(10)
+                bb:paintBorder(left, top + px(9), w, px(20), px(1), Draw.ink)
+                label_x = left + w + px(10)
+            end
+            Draw.text(bb, label_x, top + px(26), b.label, { base = true, max = right - label_x - note.w - px(8) })
             local bar_y, bar_h = top + px(36), px(12)
             local from = left
             for __, part in ipairs(b.parts or {}) do

@@ -174,18 +174,21 @@ To compare battery use per hour of reading, open **Advanced → Reading drain ov
 30 days. Use the arrows to see six earlier periods. A brighter light or a change in reading habits can also
 raise the rate, so a rise alone doesn't show battery wear.
 
-### Which plugins are busy while I read?
+### Which plugins and patches are busy while I read?
 
-Turn on **Advanced → Plugin activity → Measure plugins** and read as usual. It is off at first because it adds a
-little work to every plugin call. You can leave it on for months: it keeps one small total per plugin and day.
+Turn on **Advanced → Plugins and patches → Measure plugins and patches** and read as usual. It is off at first
+because timing calls adds a little work. You can leave it on for months.
 
-The page ranks plugins by the processor time they used per hour of reading, over a week, a month or a year.
-**Everything else** covers the rest: the library, opening and closing books, going to sleep and waking up. Tap a
-plugin to see how it changed over time. A day without measurement has a dashed line.
+The page ranks plugins and patches together by processor time per hour of reading over a week, a month or a year.
+**Everything else** shows totals for the library, opening and closing books, going to sleep and waking up.
+Tap a row to see the trend and call counts. A dashed line marks a day without measurement.
 
-A share of 30% means the plugin used 30% of the processor time of all measured plugins, not 30% of your battery.
-On the Kobo Libra Colour, the page adds a rough battery limit, worked out from processor time only. A plugin can
-use far more by keeping Wi-Fi on or updating the screen. KOReader itself and patches aren't measured.
+**PATCH** marks scheduled callbacks defined in a patch file. Startup code and methods a patch replaces are
+not tracked separately. A patch with no scheduled callbacks won't appear. Records from before this update
+cover plugins only.
+
+A share of 30% means 30% of the CPU time counted on this page. On the Kobo Libra Colour, the page adds a rough
+battery limit based on CPU time alone. Keeping Wi-Fi on or updating the screen can use far more.
 
 ### "I have my own question"
 
@@ -203,7 +206,7 @@ To work on a computer instead, choose **Advanced → Save CSV files**. It writes
 how far the battery fell.
 
 **Before you share these files,** know what is in them: when you used your device and when it slept, its model, the
-processes that ran, the plugins you measured, and, if you enable **Include recorded book titles**, any titles still in the log.
+processes that ran, the plugins and patch filenames you measured, and, if you enable **Include recorded book titles**, any titles still in the log.
 The switch starts off each time you open the export page. Each save replaces the same four files. Deleting the log leaves exports in place.
 
 ## Settings
@@ -215,7 +218,7 @@ Open **Battery log → Advanced → Settings**:
 | Keep recording | on | If you turn it off, you keep what is already recorded |
 | Check every | 2 min | Only while you use the device |
 | Background processes | on | Needed to find the cause of a bad night, but the most work for the device |
-| Measure plugins | off | On the **Plugin activity** page. Adds a little work to every plugin call |
+| Measure plugins and patches | off | On the **Plugins and patches** page. Times plugin calls and scheduled patch callbacks |
 | Book titles | off | Lets you compare books in Explore. Turning it off keeps the titles already recorded |
 | Remove recorded book titles | | Clears the titles in the log. Damaged copies and exports stay unchanged |
 
@@ -253,7 +256,7 @@ itself uses. While the device sleeps, the plugin does nothing.
 
 That figure is worked out, not measured directly: the plugin's processor time on a Kobo Libra Colour, times the
 battery used per second of processor time in an hour's test on that device. It leaves out storage writes and the
-extra work of **Measure plugins**. Other devices may differ.
+extra work of **Measure plugins and patches**. Other devices may differ.
 
 Battery log never wakes the device. It records changes
 such as opening a book, plugging in the charger, adjusting the light, going to sleep or waking up.
