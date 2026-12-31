@@ -2017,16 +2017,38 @@ test("pages: the arrow in Explore goes back a step first, then closes", function
     Env.closeAll()
 end)
 
+test("advanced: Explore's menu groups by the screen in use, and starts over", function()
+    local prefs = {}
+    open(manyDays(30), prefs)
+    Dashboard:goTo("advanced")
+    touch("Explore")
+    local _text, page = Env.paint()
+    for _, case in ipairs({ { 2, "Screen in use", "awake" }, { 3, "Power state" } }) do
+        page.def.menu()
+        Env.dialog.buttons[case[1]][1].callback()
+        same(page.def.title, case[2])
+        same(prefs.explore.filters.mode, case[3])
+    end
+    Env.closeAll()
+end)
+
+test("pages: Causes leads to light and Wi-Fi together, for the same time and use", function()
+    local prefs = { cost_days = 7 }
+    open(manyDays(30), prefs)
+    Dashboard:goTo("causes")
+    has(touch("Light and Wi-Fi together"), "Light × Wi-Fi")
+    has(Env.paint(), Dashboard.periodLabel(7, true))
+    same(prefs.explore, nil)
+    Env.closeAll()
+end)
+
 test("advanced: export starts private each time", function()
     open(manyDays(7))
     Dashboard:goTo("advanced")
-    local text, page = Env.paint()
-    has(text, "Battery history")
+    local _text, page = Env.paint()
     page:onNextPage() -- on a small screen
-    has(Env.paint(), "Save CSV files")
-    page.def.blocks[#page.def.blocks].tap(page)
-    text, page = Env.paint()
-    has(text, "Save without titles")
+    has(touch("Save CSV files"), "Save without titles")
+    _text, page = Env.paint()
     page.def.blocks[2].tap(page)
     has(Env.paint(), "Save with titles")
     page.def.blocks[#page.def.blocks].tap(page, 75, 10, Env.w)
@@ -3065,8 +3087,6 @@ test("main: the Records page compresses, opens and deletes, and Settings changes
         end
         p:onShowBatteryLog()
         Dashboard:goTo("advanced")
-        local _text, page = Env.paint()
-        page:onNextPage()
         touch("Records")
         touch("Compress records")
         touch("30 days")

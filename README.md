@@ -102,6 +102,7 @@ The sleep details show CPU time to help identify busy processes. CPU time cannot
 
 **Causes** estimates what the light or Wi-Fi adds over the last 60 days of reading. The activity and period
 controls apply to the bars below the tip. Tap a light level to compare Wi-Fi on and off at that brightness.
+**Light and Wi-Fi together** shows every combination at once.
 In the second chart, Wi-Fi use coincided with a rise from 3.1% to 4.6% per hour.
 
 <p>
@@ -167,7 +168,7 @@ Tap a cycle for its chart. **Complete** means there are no gaps from unplugging 
 
 <img src="screenshots/cycles.png" width="260" alt="Charge history with current, complete and incomplete cycles and full-charge estimates">
 
-To compare battery use per hour of reading, open **Overview → ⋯ → Reading drain over time**. Each point covers
+To compare battery use per hour of reading, open **Advanced → Reading drain over time**. Each point covers
 30 days. Use the arrows to see six earlier periods. A brighter light or a change in reading habits can also
 raise the rate, so a rise alone doesn't show battery wear.
 
@@ -188,6 +189,7 @@ use far more by keeping Wi-Fi on or updating the screen. KOReader itself and pat
 
 **Advanced → Explore** lets you ask it. Group your records by one or two things, such as light, Wi-Fi, book
 format or hour of the day, and hold others constant. Tap a bar to look inside it; the arrow at the top goes back.
+The **⋯** menu can group by the screen in use for you.
 
 Do PDFs use more battery than EPUBs? Group by book format. Then hold *Screen in use* at reading, and hold the
 light and Wi-Fi at one value each. If a bar is only an outline, it has too little data to trust.

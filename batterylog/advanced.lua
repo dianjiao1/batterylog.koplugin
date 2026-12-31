@@ -198,15 +198,19 @@ function Advanced:chooseValue(s, key, done)
 end
 
 function Advanced:exploreMenu(s, done)
+    local function start(by1, by2, filters)
+        return function()
+            s.by1, s.by2, s.days, s.filters, s.sort, s.show, s.all = by1, by2, 30, filters, nil, nil, nil
+            done()
+        end
+    end
     Dashboard.list(nil, {
         { text = (s.all and "✓ " or "") .. _("Include time that wasn't recorded"), tap = function()
             s.all = not s.all or nil
             done()
         end },
-        { text = _("Start over"), tap = function()
-            s.by1, s.by2, s.days, s.filters, s.sort, s.show, s.all = "mode", nil, 30, {}, nil, nil, nil
-            done()
-        end },
+        { text = _("Screen in use"), tap = start("context", nil, { mode = "awake" }) },
+        { text = _("Start over"), tap = start("mode", nil, {}) },
     })
 end
 
@@ -397,39 +401,39 @@ end
 
 ------------------------------------------------------------ list
 
-function Advanced:show(dashboard)
+-- What its pages work with; also for a page opened from another tab.
+function Advanced:with(dashboard)
     self.store, self.prefs = dashboard.store, dashboard.prefs
     self.export_dir, self.device_name = dashboard.export_dir, dashboard.device_name
+    return self
+end
+
+-- Grouped by what you want to know. A page may be reachable from elsewhere too:
+-- it's here if this is where one would look for it.
+function Advanced:show(dashboard)
+    self:with(dashboard)
     return Dashboard:tab("advanced", function()
-        local function explore(by1, by2, context)
-            return function()
-                self:explore{ by1 = by1, by2 = by2, days = 30, filters = { mode = "awake", context = context } }
-            end
-        end
         local blocks = {
-            Block.band(_("Analysis")),
-            Block.row{ text = _("Explore"), tap = function() self:explore() end },
-            Block.row{ text = _("Light and Wi-Fi together"), tap = explore("brightness", "wifi", "reader") },
-            Block.row{ text = _("Screen in use"), tap = explore("context") },
-            Block.row{ text = _("Compare periods"), tap = function() self:compare() end },
-            Block.band(_("Battery history")),
+            Block.band(_("Battery over time")),
             Block.row{ text = _("Battery health"), tap = function()
                 require("batterylog/health").show(self.store, self.export_dir)
             end },
             Block.row{ text = _("Charge cycles"), tap = function() self:cycles() end },
             Block.row{ text = _("Reading drain over time"), tap = function() Diagnostics.trend(self.store) end },
+            Block.row{ text = _("Compare periods"), tap = function() self:compare() end },
+            Block.band(_("What uses battery")),
+            Block.row{ text = _("Explore"), tap = function() self:explore() end },
+            Block.row{ text = _("Plugin activity"), tap = function() require("batterylog/plugins").show(dashboard) end },
+            Block.row{ text = _("Background processes"), tap = function() self:processes() end },
+            Block.band(_("Records and settings")),
             Block.row{ text = _("Measurements"), tap = function()
                 local reading, reading_days = dashboard:readingLeft()
                 Diagnostics.measurements(self.store, { now = os.time(), reading = reading, reading_days = reading_days },
                     self.prefs.rate_days or 30)
             end },
-            Block.band(_("System")),
-            Block.row{ text = _("Plugin activity"), tap = function() require("batterylog/plugins").show(dashboard) end },
-            Block.row{ text = _("Background processes"), tap = function() self:processes() end },
-            Block.row{ text = _("Settings"), tap = function() require("batterylog/data").settings(dashboard) end },
-            Block.band(_("Data")),
             Block.row{ text = _("Records"), tap = function() require("batterylog/data").records(dashboard) end },
             Block.row{ text = _("Save CSV files"), tap = function() self:export() end },
+            Block.row{ text = _("Settings"), tap = function() require("batterylog/data").settings(dashboard) end },
         }
         return { title = _("Advanced"), blocks = blocks }
     end)

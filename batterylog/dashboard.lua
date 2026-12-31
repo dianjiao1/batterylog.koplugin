@@ -802,6 +802,11 @@ function Dashboard:costPage(by, held, scope)
             add(blocks, Block.text(hint, { face = "small" }))
         end
         if held then controls() end
+        if not held and #groups > 0 then
+            add(blocks, Block.row{ text = _("Light and Wi-Fi together"), tap = function()
+                require("batterylog/advanced"):with(self):explore{ by1 = "brightness", by2 = "wifi", days = days, filters = filters }
+            end })
+        end
         return { title = held and (by == "wifi" and _("With and without Wi-Fi") or _("By light"))
                      or _("What uses battery"), blocks = blocks, side = wide and chart or nil }
     end
