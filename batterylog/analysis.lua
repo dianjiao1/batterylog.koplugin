@@ -443,7 +443,8 @@ function Analysis.cycles(store, newest)
     local list = store:query("SELECT * FROM cycles ORDER BY first")
     local last, kept = list[#list], #list
     for __, r in ipairs(store:query(string.format([[
-            SELECT *, (valid AND (SELECT reason = 'unplugged' FROM samples WHERE id = first)
+            SELECT *, (valid AND EXISTS (SELECT 1 FROM samples u JOIN samples f ON f.id = first
+                                         WHERE u.id IN (first - 1, first) AND u.reason = 'unplugged' AND f.up - u.up BETWEEN 0 AND 10)
                             AND (SELECT reason = 'charging' FROM samples WHERE id = last + 1)) AS complete,
                    (SELECT ts FROM samples WHERE id = first) AS start_ts,
                    (SELECT ts FROM samples WHERE id = last + 1) AS end_ts,

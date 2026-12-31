@@ -33,8 +33,9 @@ book titles only if you turn on *Record book titles*.
 It takes one when something changes: sleep, wake, charger, light, Wi-Fi, book or screen. It also takes one on a
 touch or button press, if the last is over 2 minutes old.
 
-It has no repeating timer, so it never wakes the device or keeps it from standing by. Its only timer runs once, 3
-seconds after you wake the device, because the light and Wi-Fi take a moment to come back.
+It has no repeating timer, so it never wakes the device or keeps it from standing by. It has two timers that
+run once: 3 seconds after you wake the device, because the light and Wi-Fi take a moment to come back, and 4 seconds
+after unplugging if the device still says it is charging.
 
 A sample reads about a dozen small files. The plugin writes its rows ten at a time. It also writes them when the
 device goes to sleep, you plug it in or unplug it, a book closes, and KOReader saves its settings or exits. It
@@ -78,6 +79,11 @@ The same view applies to older records and to a copy opened with compressed reco
 
 If a light or Wi-Fi event arrives in the first half second, the recorder can take the battery reading from
 a later merged event, including the existing three-second check. No extra timer runs.
+
+**Delayed Kobo charging state.** On the Libra Colour, both recorded unplug events still read as charging, and the
+right state came within 4 seconds. Asleep, nothing else would correct it until the device wakes, and the night would
+count as charging. If the state is still charging when the unplug event arrives, one more sample follows after 4
+seconds, while the device is awake anyway.
 
 **Standby.** Live measurements shows the current KOReader capability and autostandby setting. A missing or
 unsupported counter leaves standby time blank in new records. Older zeros cannot tell us whether standby

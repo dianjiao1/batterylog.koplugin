@@ -1238,6 +1238,17 @@ test("intervals: bad readings before the period rule out the whole gauge stretch
     end
 end)
 
+test("cycles: complete when the kernel says it is unplugged a moment after the event", function()
+    for _, late in ipairs({ 4, 60 }) do
+        local store, at = history()
+        at(0, "charging", { charging = 1, batt = 90 })
+        at(HOUR, "unplugged")
+        at(late, "settled", { charging = 0 })
+        at(10 * HOUR, "charging", { charging = 1, batt = 60 })
+        same(Analysis.cycles(store)[1].complete, late == 4)
+    end
+end)
+
 test("store: version 2 rebuilds stretches and cycles, then resumes after a failed write", function()
     local store, at, _, path = history()
     at(0, "start", { charge_now = 1000, charge_full = 1000 })
@@ -3305,6 +3316,33 @@ test("main: every event makes the sample it should, and leaves the event to othe
         same(table.concat(got, ", "), "start awake, frontlight awake, wifi awake, wifi awake, screen awake, close awake, "
             .. "charging awake, unplugged awake, suspend sleep, resume awake, screen awake, exit closed")
     end)
+end)
+
+test("main: still charging when the cable is out, it looks once more, also asleep", function()
+    local device, charging = require("device"), true
+    local before = device.getPowerDevice
+    device.getPowerDevice = function(self)
+        local powerd = before(self)
+        powerd.isCharging = function() return charging end
+        return powerd
+    end
+    plugin(function(p, _, path)
+        p:onCharging()
+        p:onSuspend()
+        Env.later = nil
+        p:onNotCharging()
+        local check = Env.later
+        assert(check, "no second look")
+        charging, Env.now = false, Env.now + 4
+        check()
+        local rows = Store.new(path, false):query("SELECT reason, mode, charging FROM samples ORDER BY id DESC LIMIT 2")
+        same(rows[2].reason .. rows[2].charging, "unplugged1")
+        same(rows[1].reason .. rows[1].charging .. rows[1].mode, "settled0sleep")
+        Env.later = nil
+        p:onNotCharging()
+        same(Env.later, nil)
+    end)
+    device.getPowerDevice = before
 end)
 
 test("main: a second object, for the next book, goes on with the same recording", function()

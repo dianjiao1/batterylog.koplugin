@@ -39,7 +39,7 @@ end
 -- One recorder for the whole session: KOReader makes a new plugin object for
 -- every book opened or closed.
 local recorder
-local resume_check
+local resume_check, power_check
 
 -- what's on the screen, the closest a KOReader plugin gets to "which app"
 local function screenContext()
@@ -205,8 +205,22 @@ function BatteryLog:onCloseDocument() sample("close") end
 function BatteryLog:onFrontlightStateChanged() sample("frontlight") end
 function BatteryLog:onNetworkConnected() sample("wifi") end
 function BatteryLog:onNetworkDisconnected() sample("wifi") end
-function BatteryLog:onCharging() sample("charging") end
-function BatteryLog:onNotCharging() sample("unplugged") end
+
+function BatteryLog:onCharging()
+    if power_check then UIManager:unschedule(power_check) end
+    sample("charging")
+end
+
+-- A Kobo's kernel goes on saying "charging" for a moment after the cable is out.
+-- Asleep, nothing would correct that until it wakes: look once more. The device
+-- is awake now, and KOReader itself waits as long before it asks.
+function BatteryLog:onNotCharging()
+    sample("unplugged")
+    if not recorder or recorder.last_charging ~= 1 then return end
+    power_check = power_check or function() sample("settled") end
+    UIManager:unschedule(power_check)
+    UIManager:scheduleIn(4, power_check)
+end
 
 function BatteryLog:onSuspend()
     if resume_check then UIManager:unschedule(resume_check) end

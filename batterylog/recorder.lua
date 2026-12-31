@@ -15,7 +15,7 @@ local EXIT_TAIL = 10       -- seconds in which KOReader closes its windows on th
 
 -- reasons after which the rows are written at once
 local FLUSH_ON = { start = true, suspend = true, exit = true, off = true, charging = true,
-                   unplugged = true, close = true }
+                   unplugged = true, settled = true, close = true }
 -- reasons that may be folded into the row just before
 local MERGEABLE = { frontlight = true, screen = true, wifi = true, tick = true }
 
@@ -170,7 +170,7 @@ function Recorder:sample(reason)
     else
         rows[#rows + 1] = row
     end
-    self.last_up, self.last_context = up, row.context
+    self.last_up, self.last_context, self.last_charging = up, row.context, row.charging
 
     if #rows > MAX_ROWS then
         table.remove(rows, 1)
