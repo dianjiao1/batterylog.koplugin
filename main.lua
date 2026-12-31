@@ -331,6 +331,14 @@ function BatteryLog:stopRecording(done)
         end)
 end
 
+-- The log can be open under the menu, and shows these settings too.
+local function changedInMenu()
+    local Pages = package.loaded["batterylog/page"]
+    if not Pages then return end
+    require("batterylog/draw").setLarge(setting("large_text"))
+    Pages.settingChanged()
+end
+
 -- Only what has to work when Battery log can't be opened. The rest is on its
 -- own Settings and Records pages (batterylog/data.lua).
 function BatteryLog:addToMainMenu(menu_items)
@@ -347,14 +355,23 @@ function BatteryLog:addToMainMenu(menu_items)
                 end,
                 checked_func = function() return setting("enabled") end,
                 callback = function(touchmenu)
-                    if not setting("enabled") then return self:setRecording(true) end
-                    self:stopRecording(function() if touchmenu then touchmenu:updateItems() end end)
+                    if not setting("enabled") then
+                        self:setRecording(true)
+                        return changedInMenu()
+                    end
+                    self:stopRecording(function()
+                        changedInMenu()
+                        if touchmenu then touchmenu:updateItems() end
+                    end)
                 end,
             },
             {
                 text = _("Large text"),
                 checked_func = function() return setting("large_text") end,
-                callback = function() settings().large_text = not setting("large_text") end,
+                callback = function()
+                    settings().large_text = not setting("large_text")
+                    changedInMenu()
+                end,
             },
             {
                 text = _("Delete all recorded data"),

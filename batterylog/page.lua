@@ -455,6 +455,12 @@ local function belowClosed()
     if #shown > 0 then shown[#shown]:closeAll() end
 end
 
+--- A setting was changed in KOReader's menu, which a gesture can open over the pages.
+local function settingChanged()
+    for __, page in ipairs(shown) do page:changed() end
+    if #shown > 0 then shown[#shown]:refresh() end
+end
+
 --- The book below went to another page. If a gesture did that, show the book.
 -- (Turning the screen changes the page numbers too.)
 local function bookMoved()
@@ -467,4 +473,5 @@ function Page:onClose()
     return true
 end
 
-return { Page = Page, Block = Block, guard = guard, ask = ask, say = say, bookMoved = bookMoved, belowClosed = belowClosed }
+return { Page = Page, Block = Block, guard = guard, ask = ask, say = say, bookMoved = bookMoved, belowClosed = belowClosed,
+         settingChanged = settingChanged }
