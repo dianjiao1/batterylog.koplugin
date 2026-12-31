@@ -97,6 +97,13 @@ function Text.shortDate(ts) return (os.date("%d %b", ts):gsub("^0", "")) end
 --- "3 Dec 2026"
 function Text.fullDate(ts) return Text.shortDate(ts) .. os.date(" %Y", ts) end
 
+--- "Mon 3 Aug – Tue 4 Aug", with the year if that could be taken for a recent
+-- date. first: how to write the days, else as in Text.date
+function Text.dates(from, to, first)
+    local write = first or Text.date
+    return write(from) .. " – " .. (os.time() - to > 300 * 86400 and Text.fullDate or write)(to)
+end
+
 function Text.month(ts) return os.date("%b %Y", ts) end
 
 local function dayStart(ts, add)
@@ -123,6 +130,12 @@ function Text.day(ts)
     if day == dayStart(now) then return _("Today") end
     if day == dayStart(now, -1) then return _("Yesterday") end
     return Text.date(ts)
+end
+
+--- The same within a sentence: "yesterday", but "Sun 27 Dec"
+function Text.dayInline(ts)
+    local day = Text.day(ts)
+    return day:find("%d") and day or day:lower()
 end
 
 --- When a sleep in the past week was: "last night", "on Tuesday night", "today"

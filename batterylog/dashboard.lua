@@ -164,7 +164,8 @@ local function spentCells(totals)
         if g then
             local figure, unit = Text.split(Text.duration(g.secs))
             cells[#cells + 1] = { caption = Text.state(mode), figure = figure, unit = unit,
-                                  short = mode == "closed" and { caption = _("Outside") } or nil,
+                                  short = { caption = mode == "closed" and _("Outside") or nil,
+                                            unit = unit and unit:match("^day") and _("d") or nil },
                                   detail = Text.used(g) }
         end
     end
@@ -224,10 +225,10 @@ local function describe(timeline, ts, now)
     return T(_("%1: %2"), when, Text.percent(level))
 end
 
--- what is said about a charge, below its chart
-local function chargeNews(cycle, charge)
+-- What is said about a charge, below its chart. recording: it goes on now.
+local function chargeNews(cycle, charge, recording)
     local lasted = Text.duration(math.max(0, cycle.end_ts - cycle.start_ts))
-    local text = T(not cycle.current and _("Lasted %1.") or charge and _("%1 since you unplugged it.")
+    local text = T(not cycle.current and _("Lasted %1.") or not recording and _("Recorded for %1.") or charge and _("%1 since you unplugged it.")
         or _("%1 since recording began."), lasted)
     if cycle.full_days then
         text = text .. " " .. T(_("At this pace, a full charge lasts %1."), Text.duration(cycle.full_days * DAY))
@@ -335,14 +336,16 @@ function Dashboard:levelPage(initial_days, cycle_list, index)
         local latest = last and math.max(from, math.min(to, last.end_ts))
         local said, rate
         local live = back == 0 and (not by_charge or cycle and cycle.current)
-        if last then said, rate = describe(timeline, selected or latest, not selected and live) end
+        local status = self.status()
+        local recording = status.enabled and not status.stopped -- else the latest reading may be days old
+        if last then said, rate = describe(timeline, selected or latest, not selected and live and recording) end
         local hint = selected and rate or " "
         local title
         if by_charge then
             title = not cycle and _("Since the last charge")
                 or live and T(_("Since %1"), Text.date(cycle.start_ts))
-                or Text.date(cycle.start_ts) .. " – " .. Text.date(cycle.end_ts)
-            if cycle and last then hint = chargeNews(cycle, charge) end
+                or Text.dates(cycle.start_ts, cycle.end_ts)
+            if cycle and last then hint = chargeNews(cycle, charge, recording) end
         elseif not selected and first and first > from + (to - from) / 50 then
             hint = T(_("Recording began %1."), Text.date(first))
         end
@@ -357,10 +360,10 @@ function Dashboard:levelPage(initial_days, cycle_list, index)
         add(blocks, Block.pager{ prev = older, next = newer,
                 text = title or back == 0 and self.periodLabel(days)
                     or days == YEAR and Text.month(from) .. " – " .. Text.month(to)
-                    or Text.date(from) .. " – " .. Text.date(to) })
+                    or Text.dates(from, to) })
         local chart = Block.level{ timeline = timeline, from = from, to = to, strip = strip, min = counts and 160 or nil,
             selected = selected or latest,
-            now = live, marks = marks,
+            now = live and recording, marks = marks,
             on_tap = last and function(ts, page)
                 selected = ts < latest and ts or nil
                 page:rebuild(true)
@@ -534,7 +537,8 @@ function Dashboard:daysPage()
             if now.modes[mode] then legend[#legend + 1] = { style = mode, label = Text.state(mode) } end
         end
         if back == 0 then legend[#legend + 1] = { label = _("* Today so far") } end
-        local range = back == 0 and #now == 7 and _("Last 7 days") or Text.shortDate(now.from) .. " – " .. Text.date(now.to)
+        local range = back == 0 and #now == 7 and _("Last 7 days")
+            or #now == 1 and Text.date(now.to) or Text.dates(now.from, now.to, Text.shortDate)
         if older or newer then range = T(_("%1 · Swipe for weeks"), range) end
         local blocks = { Block.pager{ prev = older, next = newer, text = range } }
         local wide, chart = isWide(), nil
@@ -684,7 +688,7 @@ function Dashboard:sleepsPage()
                   tap = function() self:sleepPage(last) end },
                 usualCell(_("In 8 hours"), night, _("lost on average")),
                 { caption = _("More than usual"), figure = tostring(unusual),
-                  unit = T(_("of %1 times"), #sleeps), tap = sort("unusual") },
+                  unit = #sleeps == 1 and _("of 1 time") or T(_("of %1 times"), #sleeps), tap = sort("unusual") },
             })
         end
         add(blocks, Block.segments{
@@ -901,7 +905,7 @@ function Dashboard:newsRow(a, status, known)
         if a.first and a.first < self.since(7) then
             return row(_("Not enough reading lately"), _("The figures come back after an hour or two"))
         end
-        return row(_("Getting started"), a.first and T(_("Recording since %1 %2. Read as usual."), Text.day(a.first):lower(), Text.time(a.first))
+        return row(_("Getting started"), a.first and T(_("Recording since %1 %2. Read as usual."), Text.dayInline(a.first), Text.time(a.first))
             or _("Recording starts now. Read as usual."))
     end
     return row(last and last.unusual and _("Nothing new") or _("Nothing unusual"), last and T(_("Last time asleep: %1 lost in %2"), Text.lost(last.drop) .. "%", Text.duration(last.secs))

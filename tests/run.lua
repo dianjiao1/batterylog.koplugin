@@ -2316,6 +2316,47 @@ test("advanced: enable process tracking and identify known processes", function(
     Env.closeAll()
 end)
 
+test("pages: with recording off, Level doesn't call the last reading the present one", function()
+    local store, at = history(NOW - 30 * HOUR)
+    at(0, "start", { batt = 95, charging = 1 })
+    at(HOUR, "unplugged", { batt = 90, charging = 0 })
+    at(9 * HOUR, "off", { batt = 80, mode = "off" })
+    local state = open(store, { level_days = 1 })
+    state.enabled = false
+    Dashboard:goTo("level")
+    assert(not Env.paint():find("Now:"), Env.paint())
+    has(Env.paint(), "80%")
+    local text = touch("Charge")
+    has(text, "Recorded for")
+    assert(not text:find("since you unplugged"), text)
+    Env.closeAll()
+end)
+
+test("pages: dates of another year show it, and one day isn't a range", function()
+    local old = os.time{ year = 2020, month = 3, day = 5, hour = 12 }
+    same(Text.dayInline(old), "Thu 5 Mar")
+    same(Text.dayInline(NOW - DAY), "yesterday")
+    same(Text.dates(old, old + DAY), "Thu 5 Mar – 6 Mar 2020")
+    assert(not Text.dates(NOW - DAY, NOW):find("%d%d%d%d"))
+    local store, at = history(NOW - 2 * HOUR)
+    at(0, "start")
+    at(HOUR, "tick", { batt = 95 })
+    open(store)
+    Dashboard:goTo("days")
+    assert(not Env.paint():find(Text.shortDate(NOW) .. " – ", 1, true), Env.paint())
+    Env.closeAll()
+end)
+
+test("pages: a failed export says why, without a source file", function()
+    open(manyDays(1))
+    Advanced:export()
+    touch("Save without titles")
+    local text = Env.dialog.text
+    has(text, "Could not save")
+    assert(not text:find("analysis.lua", 1, true), text)
+    Env.closeAll()
+end)
+
 test("pages: Compare says it in words, and names the bad night behind it", function()
     open(badNight())
     Dashboard:goTo("advanced")
@@ -2485,7 +2526,7 @@ test("pages: Charge pages back through the same charges as Charge cycles", funct
     assert(#cycles > 5, "too few to say anything")
     for i, c in ipairs(cycles) do
         local text, page = Env.paint()
-        if i > 1 then has(text, Text.date(c.start_ts) .. " – " .. Text.date(c.end_ts)) end
+        if i > 1 then has(text, Text.dates(c.start_ts, c.end_ts)) end
         same(page.def.back ~= nil, i < #cycles, "a charge before number " .. i)
         same(page.def.forward ~= nil, i > 1, "a charge after number " .. i)
         if page.def.back then page.def.back(page) end

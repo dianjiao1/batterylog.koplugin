@@ -304,7 +304,7 @@ function Advanced:cycles()
                 duration = duration .. " · " .. T(_("Full estimate %1"), Text.duration(c.full_days * 86400))
             end
             blocks[#blocks + 1] = Block.row{
-                text = Text.shortDate(c.start_ts) .. " – " .. Text.shortDate(c.end_ts)
+                text = Text.dates(c.start_ts, c.end_ts, Text.shortDate)
                     .. "   " .. (c.level_from or "?") .. "% → " .. (c.level_to or "?") .. "%",
                 right = c.current and _("Current") or c.complete and _("Complete") or _("Incomplete"),
                 sub = duration,
@@ -374,7 +374,7 @@ function Advanced:export()
         UIManager:show(InfoMessage:new{
             text = ok and T(_("Saved intervals.csv (%1 rows), samples.csv (%2), processes.csv (%3) and plugins.csv (%4) in:\n%5"),
                             result.intervals, result.samples, result.processes, result.plugins, dir)
-                or T(_("Could not save:\n%1"), tostring(result)),
+                or T(_("Could not save:\n%1"), Text.error(result)),
         })
     end
     return open(function()
