@@ -3789,7 +3789,8 @@ test("activity: a month of calls leaves nothing behind", function()
     end
     run(50000) -- the tables grow to their working size once
     local before = run(50000)
-    assert(run(50000) - before < 20, "memory grew") -- KB
+    -- In KB. A weak table that is resized makes 48 of difference either way; 4 bytes kept a call would be 200.
+    assert(run(50000) - before < 200, "memory grew")
     s.stop()
 end)
 
