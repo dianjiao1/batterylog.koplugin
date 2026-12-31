@@ -57,6 +57,37 @@ function Recorder:snapshotProcesses(up, wall, mode)
     self.proc_snapshot, self.proc_up, self.proc_wall = now, up, wall
 end
 
+--- Goes on counting what plugins do until stopPlugins. session: see batterylog/activity.lua
+function Recorder:startPlugins(session)
+    self.plugins, self.plugins_up = session, self.clock.up()
+end
+
+function Recorder:stopPlugins()
+    local session = self.plugins
+    if not session then return end
+    session.stop() -- first: whatever happens next, KOReader is left as it was
+    self:collectPlugins()
+    self.plugins = nil
+end
+
+-- Adds what plugins did since the last sample to the totals of the day. Work on
+-- going to sleep and waking counts, but the time asleep doesn't.
+function Recorder:collectPlugins()
+    if not self.plugins then return end
+    local up = self.clock.up()
+    local secs = self.asleep and 0 or math.max(0, up - self.plugins_up)
+    self.plugins_up = up
+    local ts, context = self.clock.wall(), not self.asleep and self.last_context == "reader" and "reading" or "other"
+    self.store:addPlugin(ts, context, "", secs, 0, 0, 0)
+    self.plugins.take(function(plugin, ...) self.store:addPlugin(ts, context, plugin, 0, ...) end)
+end
+
+--- The last thing it does, when recording is switched off.
+function Recorder:stop()
+    self:stopPlugins()
+    self:sample("off")
+end
+
 -- A failed write keeps the rows for later: the drive may only be busy.
 function Recorder:flush(now)
     local up = self.clock.up()
@@ -71,6 +102,7 @@ function Recorder:sample(reason)
     -- closing the book and the windows after "exit" isn't use any more
     if self.exit_up and up - self.exit_up < EXIT_TAIL and reason ~= "start" and reason ~= "resume" then return end
     self.exit_up = reason == "exit" and up or nil
+    self:collectPlugins() -- it belongs to the span that ends here
     -- the span that just ended had the old state of asleep
     local span_mode = self.asleep and "sleep" or "awake"
     if reason == "suspend" then self.asleep = true

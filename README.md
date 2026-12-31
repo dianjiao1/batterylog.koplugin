@@ -173,14 +173,16 @@ raise the rate, so a rise alone doesn't show battery wear.
 
 ### Which plugins are busy while I read?
 
-Open **Advanced → Plugin activity → Start measuring**. Read normally, then return to **Plugin activity**
-and tap **Stop measuring**. **Refresh** updates the list while measurement continues. Starting another
-session replaces the results. They disappear when KOReader restarts.
+Turn on **Advanced → Plugin activity → Measure plugins** and read as usual. It is off at first because it adds a
+little work to every plugin call. You can leave it on for months: it keeps one small total per plugin and day.
 
-A share of 30% means the plugin accounted for 30% of the CPU time measured across plugin events and
-scheduled callbacks. It doesn't tell you how much battery it used. For example, a plugin can keep Wi-Fi
-on while using very little CPU. Devices without a supported CPU clock show call counts only.
-Measurement adds work, so use it for short comparisons.
+The page ranks plugins by the processor time they used per hour of reading, over a week, a month or a year.
+**Everything else** covers the rest: the library, opening and closing books, going to sleep and waking up. Tap a
+plugin to see how it changed over time. A day without measurement has a dashed line.
+
+A share of 30% means the plugin used 30% of the processor time of all measured plugins, not 30% of your battery.
+On the Kobo Libra Colour, the page adds a rough battery limit, worked out from processor time only. A plugin can
+use far more by keeping Wi-Fi on or updating the screen. KOReader itself and patches aren't measured.
 
 ### "I have my own question"
 
@@ -192,13 +194,13 @@ light and Wi-Fi at one value each. If a bar is only an outline, it has too littl
 
 <img src="screenshots/explore.png" width="260" alt="Explore: drain by light and Wi-Fi together, with error margins">
 
-To work on a computer instead, choose **Advanced → Save CSV files**. It writes three CSV files to
+To work on a computer instead, choose **Advanced → Save CSV files**. It writes four CSV files to
 `koreader/batterylog/`. Start with `intervals.csv`: each row is a stretch of time, what the device was doing, and
 how far the battery fell.
 
 **Before you share these files,** know what is in them: when you used your device and when it slept, its model, the
-processes that ran, and, if you enable **Include recorded book titles**, any titles still in the log.
-The switch starts off each time you open the export page. Each save replaces the same three files. Deleting the log leaves exports in place.
+processes that ran, the plugins you measured, and, if you enable **Include recorded book titles**, any titles still in the log.
+The switch starts off each time you open the export page. Each save replaces the same four files. Deleting the log leaves exports in place.
 
 ## Settings
 
@@ -209,6 +211,7 @@ Open **Battery log → Advanced → Settings**:
 | Keep recording | on | If you turn it off, you keep what is already recorded |
 | Check every | 2 min | Only while you use the device |
 | Background processes | on | Needed to find the cause of a bad night, but the most work for the device |
+| Measure plugins | off | On the **Plugin activity** page. Adds a little work to every plugin call |
 | Book titles | off | Lets you compare books in Explore. Turning it off keeps the titles already recorded |
 | Remove recorded book titles | | Clears the titles in the log. Damaged copies and exports stay unchanged |
 

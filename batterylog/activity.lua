@@ -1,17 +1,6 @@
--- One opt-in session. No task, sample history or database writes.
+-- Counts the calls into plugins and their CPU time, for as long as it's on. It
+-- adds no task and writes nothing: the recorder takes the totals at each sample.
 local Activity = {}
-
-local function threadClock()
-    local ffi = require("ffi")
-    if ffi.os ~= "Linux" then return end
-    require("ffi/posix_h")
-    local ts = ffi.new("struct timespec")
-    return function()
-        if ffi.C.clock_gettime(3, ts) == 0 then -- Linux CLOCK_THREAD_CPUTIME_ID
-            return tonumber(ts.tv_sec) * 1e9 + tonumber(ts.tv_nsec)
-        end
-    end
-end
 
 local function weak(mode) return setmetatable({}, { __mode = mode }) end
 
@@ -21,63 +10,53 @@ function Activity.start(ui, handler, clock)
     if type(mt) ~= "table" or type(mt.__call) ~= "function" or handler.fname ~= "onPageUpdate"
         or type(ui.schedule) ~= "function" or type(ui.unschedule) ~= "function"
         or type(ui._task_queue) ~= "table" or type(getinfo) ~= "function" then return end
-    if clock == nil then
-        local ok, read = pcall(threadClock)
-        clock = ok and read
-    end
-    local s = { stats = {}, started = os.time(), timed = type(clock) == "function" }
-    local function read()
-        local ok, t = pcall(clock)
-        if ok and type(t) == "number" then return t end
-        s.timed = false -- discard incomplete CPU shares, keep counting
-    end
-    if s.timed then read() end
+    -- CPU seconds of this process. KOReader runs plugins in its only thread. A
+    -- built-in is also cheaper than FFI wherever LuaJIT interprets the code.
+    clock = clock or os.clock
+    local s, stats, ended = {}, {}, false
 
     local function row(name)
         if type(name) ~= "string" then return end
-        local r = s.stats[name]
+        local r = stats[name]
         if not r then
             r = { events = 0, callbacks = 0, cpu = 0 }
-            s.stats[name] = r
+            stats[name] = r
         end
         return r
     end
 
-    -- Charge nested calls only once. Preserve errors and all return values.
+    -- Charge nested calls only once. No pcall: KOReader's sandbox catches errors
+    -- in handlers, and one in a callback must reach KOReader as it would without us.
+    -- That call goes untimed. Nobody uses more than one return value.
     local children = 0
-    local function finish(r, start, previous, ok, ...)
-        local last = s.timed and read()
-        if last and not s.ended then
-            local elapsed = last - start
-            r.cpu = r.cpu + math.max(0, elapsed - children)
-            children = previous + elapsed
-        end
-        if not ok then error((...), 0) end
-        return ...
-    end
-    local function invoke(r, key, f, ...)
-        if not r then return f(...) end
-        r[key] = r[key] + 1
-        local start = s.timed and read()
-        if not start then return f(...) end
-        local previous = children
+    local function timed(r, f, ...)
+        local previous, start = children, clock()
         children = 0
-        return finish(r, start, previous, pcall(f, ...))
+        local result = f(...)
+        local elapsed = clock() - start
+        if elapsed < 0 then elapsed = children end -- a 32-bit clock wraps after 36 minutes of CPU
+        r.cpu = r.cpu + math.max(0, elapsed - children)
+        children = previous + elapsed
+        return result
     end
 
     -- All loader sandboxes share this metatable, including direct input calls.
     local call = mt.__call
     local function dispatch(box, ...)
-        if s.ended then return call(box, ...) end
-        return invoke(row(box.context and box.context.name), "events", call, box, ...)
+        if ended then return call(box, ...) end
+        local name = box.context and box.context.name
+        local r = stats[name] or row(name)
+        if not r then return call(box, ...) end
+        r.events = r.events + 1
+        return timed(r, call, box, ...)
     end
 
     local schedule, unschedule = ui.schedule, ui.unschedule
     local prior, cancel = rawget(ui, "schedule"), rawget(ui, "unschedule")
     -- Only the queue keeps a wrapper alive. Anonymous callbacks can be collected.
     local wrappers, originals, names = weak("kv"), weak("k"), weak("k")
-    local function enqueue(self, at, f, ...)
-        if s.ended or type(f) ~= "function" then return schedule(self, at, f, ...) end
+    local function wrap(f)
+        if type(f) ~= "function" or originals[f] then return f end
         local name = names[f]
         if name == nil then
             local ok, info = pcall(getinfo, f, "S")
@@ -85,30 +64,43 @@ function Activity.start(ui, handler, clock)
             name = src:match("^@.*/([^/]+)%.koplugin/") or src:match("^@([^/]+)%.koplugin/") or false
             names[f] = name
         end
-        if not name then return schedule(self, at, f, ...) end
+        if not name then return f end
         local wrapped = wrappers[f]
         if not wrapped then
-            local r
+            local r = row(name)
             wrapped = function(...)
-                if s.ended then return f(...) end
-                r = r or row(name)
-                return invoke(r, "callbacks", f, ...)
+                if ended then return f(...) end
+                r.callbacks = r.callbacks + 1
+                return timed(r, f, ...)
             end
             wrappers[f], originals[wrapped] = wrapped, f
         end
-        return schedule(self, at, wrapped, ...)
+        return wrapped
+    end
+    local function enqueue(self, at, f, ...)
+        return schedule(self, at, ended and f or wrap(f), ...)
     end
     local function remove(self, f)
-        if s.ended then return unschedule(self, f) end
         local wrapped = wrappers[f]
         local removed = wrapped and unschedule(self, wrapped)
         -- The original may also have been queued before measurement began.
         return unschedule(self, f) or removed or false
     end
 
+    --- Calls fn(plugin, events, callbacks, CPU seconds) with what was counted
+    -- since the last time. Wrapped callbacks hold on to their row, so it stays.
+    function s.take(fn)
+        for name, r in pairs(stats) do
+            if r.events + r.callbacks > 0 or r.cpu > 0 then
+                fn(name, r.events, r.callbacks, r.cpu)
+                r.events, r.callbacks, r.cpu = 0, 0, 0
+            end
+        end
+    end
+
     function s.stop()
-        if s.ended then return end
-        s.ended = os.time()
+        if ended then return end
+        ended = true
         for _, task in ipairs(ui._task_queue) do
             local f = originals[task.action]
             if f then task.action = f end
@@ -116,9 +108,10 @@ function Activity.start(ui, handler, clock)
         if mt.__call == dispatch then mt.__call = call end
         if ui.schedule == enqueue then ui.schedule = prior end
         if ui.unschedule == remove then ui.unschedule = cancel end
-        s.stop = nil
     end
     mt.__call, ui.schedule, ui.unschedule = dispatch, enqueue, remove
+    -- a slow timer may have been queued long before
+    for _, task in ipairs(ui._task_queue) do task.action = wrap(task.action) end
     return s
 end
 

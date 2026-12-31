@@ -368,8 +368,8 @@ function Advanced:export()
         local ok, result = pcall(Analysis.export, self.store, dir, self.device_name, include)
         if ok then page:onClose() end
         UIManager:show(InfoMessage:new{
-            text = ok and T(_("Saved intervals.csv (%1 rows), samples.csv (%2) and processes.csv (%3) in:\n%4"),
-                            result.intervals, result.samples, result.processes, dir)
+            text = ok and T(_("Saved intervals.csv (%1 rows), samples.csv (%2), processes.csv (%3) and plugins.csv (%4) in:\n%5"),
+                            result.intervals, result.samples, result.processes, result.plugins, dir)
                 or T(_("Could not save:\n%1"), tostring(result)),
         })
     end
@@ -385,6 +385,7 @@ function Advanced:export()
             Block.row{ text = "intervals.csv", sub = _("Activity and battery drain") },
             Block.row{ text = "samples.csv", sub = _("Device readings") },
             Block.row{ text = "processes.csv", sub = _("Process names and processor time") },
+            Block.row{ text = "plugins.csv", sub = _("Plugin names and processor time per day") },
             Block.text(T(_("Includes device information and activity times. Existing CSV files with these names in %1 will be replaced."), dir)),
             Block.segments{
                 { text = _("Cancel"), tap = function(page) page:onClose() end },
@@ -423,7 +424,7 @@ function Advanced:show(dashboard)
                     self.prefs.rate_days or 30)
             end },
             Block.band(_("System")),
-            Block.row{ text = _("Plugin activity"), tap = function() require("batterylog/plugins").show() end },
+            Block.row{ text = _("Plugin activity"), tap = function() require("batterylog/plugins").show(dashboard) end },
             Block.row{ text = _("Background processes"), tap = function() self:processes() end },
             Block.row{ text = _("Settings"), tap = function() require("batterylog/data").settings(dashboard) end },
             Block.band(_("Data")),

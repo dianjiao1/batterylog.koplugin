@@ -113,21 +113,29 @@ checked on a device.
 
 ## Plugin activity
 
-Measurement starts only on request. It keeps session start and stop times and three totals per plugin
-in memory (events, callbacks and CPU nanoseconds). There is no polling. Stopping restores KOReader's
-handlers and queued actions. Opening the page or tapping Refresh takes a snapshot.
+Off by default. While it's on, `batterylog/activity.lua` counts the events and callbacks of each plugin and adds up
+their CPU time. It adds no timer, and stopping puts back KOReader's handlers and queued actions. It starts on the
+tick after the plugin loads, because KOReader lists the plugin's own handlers only then.
 
-KOReader wraps plugin event handlers in a shared sandbox. Time calls through that sandbox, including
-direct input events. For newly scheduled functions, use the defining .koplugin directory to identify
-the plugin. Weak caches let completed callbacks go. Cancellation checks both the wrapped function and
-the original because the same action may already have been queued before the session.
+KOReader wraps plugin event handlers in a shared sandbox. Time calls through that sandbox, including direct input
+events. For scheduled functions, also those queued before the start, use the defining .koplugin directory to
+identify the plugin. Weak caches let completed callbacks go. Cancellation checks both the wrapped function and the
+original.
 
-On Linux, read the calling thread's CPU clock before and after each call. Subtract nested measured
-calls so they count once. Work in core functions called synchronously is included. Other work outside
-these calls, including background processes and previously queued callbacks, is missed. Timing overhead
-can matter for very short calls. If the clock fails, hide CPU results for the entire session.
-The denominator is the sum of these measured CPU times. This cannot attribute energy used by the
-display, radios or time spent awake.
+Read `os.clock` before and after each call. KOReader runs in one thread, so this is that thread's CPU time. On
+32-bit devices it wraps after 36 minutes of CPU, and the one call that spans the wrap goes untimed. Subtract nested
+measured calls so they count once. Work in core functions called synchronously is included. Background processes,
+patches and KOReader itself are not.
+
+At each battery sample, the recorder moves the totals to the day's row in memory and sets them to zero in place,
+because wrapped callbacks hold on to their row. The time since the last sample counts as reading or as everything
+else, going by what was on screen then. Work on going to sleep and waking counts as everything else, and the time
+asleep doesn't count as measured. A span over midnight belongs to the day it ends.
+
+The page shows a rate only for reading. Other work depends on how often you do something, not on time, so it gets a
+total. The battery estimate is an upper limit from a factor per device model (`PER_CPU_SECOND` in
+`batterylog/analysis.lua`), and models without a factor get none. [The proposal](plugin-measurement-proposal.md) has
+the measurements behind this.
 
 ## The database
 
@@ -141,14 +149,17 @@ To find the source for an interval, the view looks up the nearest stretch start 
 The `used_gauge` column identifies the source of each measured drop. Coverage counts overlapping wall-clock
 seconds once and includes charging. The two drain source totals exclude charging.
 
-**The file says which version its tables have** (`PRAGMA user_version`, now 4). To change a table, raise `VERSION`
+**The file says which version its tables have** (`PRAGMA user_version`, now 5). To change a table, raise `VERSION`
 in `batterylog/store.lua` and bring older files up to date in `Store:prepare`. The view needs no version: the plugin
 replaces it whenever its text has changed.
 
 ### History and retention
 
-Version 4 added the `archive` table. No version so far has changed the recorded rows, so opening any older file
-takes the same single step: keep the samples and process readings, and rebuild the cycles and stretches from them.
+Version 4 added the `archive` table. No version so far has changed the recorded rows, so files older than that all
+take the same step: keep the samples and process readings, and rebuild the cycles and stretches from them. Version 5
+only adds `plugin_days`: a row per day, context and plugin, and one with an empty name that holds the time measured.
+The totals are written in the same transaction as the samples. They are small, so they are deleted by date but
+never compressed or counted as records.
 
 `batterylog/history.lua` handles date selection, compression, deletion and opening the combined history. The normal
 dashboard and export only read active data. No timer or recording event starts maintenance. A manual selection
@@ -240,8 +251,8 @@ uses `ui`, which doesn't flash.
 
 ## The exported files
 
-**Advanced → Save data for a computer** writes three files to `koreader/batterylog/`: `intervals.csv`,
-`samples.csv` and `processes.csv`. Start with `intervals.csv`. Each row is a stretch of time, with the device's
+**Advanced → Save data for a computer** writes four files to `koreader/batterylog/`: `intervals.csv`,
+`samples.csv`, `processes.csv` and `plugins.csv`. Start with `intervals.csv`. Each row is a stretch of time, with the device's
 state and how far the battery fell.
 
 This Python example calculates drain by brightness and Wi-Fi:

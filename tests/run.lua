@@ -57,7 +57,8 @@ end
 -- Turns a store's file into one that an older version left behind.
 local function makeOld(store, version)
     store:write(function(conn)
-        conn:exec("DROP TABLE archive")
+        conn:exec("DROP TABLE plugin_days")
+        if version < 4 then conn:exec("DROP TABLE archive") end
         if version < 3 then conn:exec("DROP TABLE stretches") end
         conn:exec("PRAGMA user_version = " .. version)
     end)
@@ -922,7 +923,7 @@ end)
 
 test("store: the file says which version its tables have", function()
     local store = newStore()
-    same(store:query("PRAGMA user_version")[1].user_version, 4)
+    same(store:query("PRAGMA user_version")[1].user_version, 5)
     makeOld(store, 0)
     store:write(function(conn) -- as 0.5 left it
         conn:exec("DROP TABLE cycles")
@@ -931,7 +932,7 @@ test("store: the file says which version its tables have", function()
     end)
     local again = Store.new(store.path, false)
     same(#again:query("SELECT secs FROM cycles"), 0)
-    same(again:query("PRAGMA user_version")[1].user_version, 4)
+    same(again:query("PRAGMA user_version")[1].user_version, 5)
 end)
 
 test("store: upgrading version 1 keeps raw records and resets cached cycles", function()
@@ -3110,7 +3111,7 @@ test("main: the Records page compresses, opens and deletes, and Settings changes
         Env.dialog.ok_callback()
         has(Env.dialog.text, "titles removed")
         Env.closeAll()
-        for _, key in ipairs({ "openLog", "stopRecording", "setProcesses" }) do same(Dashboard[key], nil, key) end
+        for _, key in ipairs({ "openLog", "stopRecording", "setProcesses", "setPlugins", "status", "setting" }) do same(Dashboard[key], nil, key) end
         Env.now = start
     end)
 end)
@@ -3377,11 +3378,17 @@ test("activity: nested CPU, pending callbacks, cancellation and teardown", funct
         return removed
     end
     local schedule, unschedule = ui.schedule, ui.unschedule
+    local function taken(session)
+        local got = {}
+        session.take(function(name, events, callbacks, cpu) got[name] = { events = events, callbacks = callbacks, cpu = cpu } end)
+        return got
+    end
     local cb = loadstring("return function(f, ...) return f(...) end", "@plugins/light.koplugin/test.lua")()
     ui:schedule(1, cb)
-    assert(not Activity.start(ui, {}, false))
+    assert(not Activity.start(ui, {}))
     same(ui.schedule, schedule)
     local s = assert(Activity.start(ui, box, function() return now end))
+    assert(ui._task_queue[1].action ~= cb, "queued before it began")
     ui:schedule(2, cb)
     assert(ui:unschedule(cb))
     same(#ui._task_queue, 0)
@@ -3392,66 +3399,255 @@ test("activity: nested CPU, pending callbacks, cancellation and teardown", funct
         now = now + 5
         return task.action(function(...) now = now + 2 return ... end, ...)
     end
-    local a, b, c = box(1, nil, 3)
-    same(a, 1) same(b, nil) same(c, 3)
-    same(s.stats.reader.cpu, 5)
-    same(s.stats.light.cpu, 2)
-    same(s.stats.light.callbacks, 1)
+    same(box(1, nil, 3), 1)
+    local got = taken(s)
+    same(got.reader.cpu, 5) same(got.reader.events, 1)
+    same(got.light.cpu, 2) same(got.light.callbacks, 1)
+    same(next(taken(s)), nil)
     local ok, err = pcall(task.action, function() error("original", 0) end)
     same(ok, false) same(err, "original")
     s.stop()
     same(mt.__call, call) same(ui.schedule, schedule) same(ui.unschedule, unschedule)
     same(task.action, cb)
     box()
-    same(s.stats.reader.events, 1)
-    same(s.stats.light.callbacks, 2)
-    local second = assert(Activity.start(ui, box, function() error("clock") end))
-    same(box(42), 42)
-    same(second.timed, false)
-    same(second.stats.reader.events, 1)
+    got = taken(s) -- the same wrapped callback goes on counting
+    same(got.reader, nil)
+    same(got.light.callbacks, 1)
+    -- the clock wraps during the callback, or there is none
+    local times = { 2147, 2147.25, -2147.5, -2147 }
+    local second = assert(Activity.start(ui, box, function() return table.remove(times, 1) end))
+    ui:schedule(4, cb)
+    task = ui._task_queue[#ui._task_queue]
+    box.f = function() return task.action(function() return 42 end) end
+    same(box(), 42)
+    got = taken(second)
+    same(got.reader.cpu, 0) same(got.light.cpu, 0)
     second.stop()
 end)
 
-test("activity: start, refresh, stop and review in memory", function()
-    local ui = require("ui/uimanager")
-    local loader, schedule, queue = package.loaded.pluginloader, ui.schedule, ui._task_queue
-    local handler = setmetatable({ fname = "onPageUpdate", context = { name = "light" } },
-        { __call = function() return true end })
-    package.loaded.pluginloader = { loaded_plugins = { batterylog = { onPageUpdate = handler } } }
-    ui.schedule, ui._task_queue = function() end, {}
-    open(newStore())
-    Dashboard:goTo("advanced")
-    has(touch("Plugin activity"), "Start measuring")
-    local activity = require("batterylog/activity")
-    local start = activity.start
-    activity.start = function(manager, box) return start(manager, box, false) end
-    has(touch("Start measuring"), "Stop measuring")
-    assert(handler())
-    local counts = touch("Refresh")
-    has(counts, "light")
-    has(counts, "CPU timing unavailable")
-    has(touch("Stop measuring"), "Events 1")
-    assert(handler())
-    require("batterylog/plugins").show()
-    has(Env.paint(), "Events 1")
-    has(touch("Clear results"), "Start measuring")
-    local times = { 0, 0, 1000000, 2000000, 5000000 }
-    activity.start = function(manager, box)
-        return start(manager, box, function() return table.remove(times, 1) end)
+test("activity: a month of calls leaves nothing behind", function()
+    local ui = { _task_queue = {} }
+    function ui:schedule(_, f) self._task_queue[1] = { action = f } end
+    function ui:unschedule() return false end
+    local box = setmetatable({ context = { name = "light" }, fname = "onPageUpdate" }, { __call = function() end })
+    local s = require("batterylog/activity").start(ui, box, function() return 0 end)
+    local make = loadstring("return function(i) return function() return i end end", "@plugins/light.koplugin/main.lua")()
+    local function run(n)
+        for i = 1, n do
+            box()
+            ui:schedule(0, make(i))
+            ui._task_queue[1].action()
+            if i % 1000 == 0 then s.take(function() end) end
+        end
+        collectgarbage() collectgarbage()
+        return collectgarbage("count")
     end
-    touch("Start measuring")
-    activity.start = start
-    assert(handler())
-    handler.context.name = "search"
-    assert(handler())
-    local shares = touch("Stop measuring")
-    has(shares, "75.0")
-    has(shares, "25.0")
-    has(shares, "3.00 ms")
-    assert(shares:find("search") < shares:find("light"))
-    touch("Clear results")
-    package.loaded.pluginloader, ui.schedule, ui._task_queue = loader, schedule, queue
+    run(50000) -- the tables grow to their working size once
+    local before = run(50000)
+    assert(run(50000) - before < 20, "memory grew") -- KB
+    s.stop()
+end)
+
+-- Totals of a stretch of time, as the recorder adds them. work: plugin -> { events, callbacks, cpu }
+local function addWork(store, ts, context, secs, work)
+    store:addPlugin(ts, context, "", secs, 0, 0, 0)
+    for name, r in pairs(work) do store:addPlugin(ts, context, name, 0, r[1], r[2], r[3]) end
+end
+-- A session that counted what is put in work.
+local function fakeSession(work)
+    return { stop = function() work.stopped = true end, take = function(fn)
+        for name, r in pairs(work) do
+            if type(r) == "table" then fn(name, r[1], r[2], r[3]) work[name] = nil end
+        end
+    end }
+end
+local function pluginDays(store)
+    local got = {}
+    for i, r in ipairs(store:query("SELECT * FROM plugin_days ORDER BY day, context, plugin")) do
+        got[i] = string.format("%d %s %s %d %d %d %d", r.day, r.context, r.plugin, r.secs, r.events, r.callbacks, r.cpu_us)
+    end
+    return table.concat(got, "\n")
+end
+
+test("plugins: totals per day, for reading and the rest, survive a failed write", function()
+    local store, path = newStore()
+    local r = newRecorder(store)
+    r.wall = os.time{ year = 2026, month = 5, day = 20, hour = 23, min = 50 }
+    r.go(0, "start")
+    r.up, r.wall = r.up + 60, r.wall + 60
+    local work = {}
+    r.recorder:startPlugins(fakeSession(work)) -- the minute before isn't measured
+    work.light = { 3, 1, 0.0015 }
+    r.go(120, "tick")
+    work.light, r.context = { 1, 0, 0.0005 }, "library"
+    r.go(120, "screen")
+    work.sync = { 1, 0, 0.25 }
+    Env.locked = true
+    r.go(60, "suspend")
+    work.sync = { 1, 0, 0.5 }
+    Env.locked = nil
+    r.go(3600, "resume") -- after an hour asleep
+    r.up, r.wall = r.up + 30, r.wall + 30
+    r.recorder:stopPlugins()
+    same(work.stopped, true)
+    r.go(60, "exit")
+    same(pluginDays(Store.new(path, false)), table.concat({
+        "20260520 other  60 0 0 0", "20260520 other sync 0 1 0 250000",
+        "20260520 reading  240 0 0 0", "20260520 reading light 0 4 1 2000",
+        "20260521 other  30 0 0 0", "20260521 other sync 0 1 0 500000" }, "\n"))
+end)
+
+test("plugins: version 4 gains the table and keeps its cycles, stretches and compressed records", function()
+    local store, at = history(NOW - 20 * DAY)
+    at(0, "start")
+    for _ = 1, 15 do at(DAY, "tick", { batt = 50 }) end
+    store:flush()
+    History.maintain(store, "compress", 0, NOW - 15 * DAY)
+    local function counts()
+        return store:query("SELECT (SELECT count(*) FROM archive) AS a, (SELECT count(*) FROM stretches) AS s, (SELECT count(*) FROM samples) AS n")[1]
+    end
+    local before = counts()
+    assert(before.a > 0 and before.s > 0)
+    makeOld(store, 4)
+    store = Store.new(store.path, false)
+    local after = counts()
+    same(after.a, before.a) same(after.s, before.s) same(after.n, before.n)
+    same(pluginDays(store), "")
+end)
+
+-- A week in which light works while reading, and sync outside it
+local function pluginWeek()
+    local store, at = history(NOW - 8 * DAY)
+    at(0, "start")
+    for day = 7, 0, -1 do
+        local ts = NOW - day * DAY
+        addWork(store, ts, "reading", day == 3 and 0 or 1800, day == 3 and {} or { light = { 100, 10, 0.015 }, stats = { 50, 0, 0.005 } })
+        addWork(store, ts, "other", 600, { sync = { 2, 1, 0.3 } })
+    end
+    at(HOUR, "tick")
+    store:flush()
+    return store
+end
+
+test("plugins: deleting days, the combined history and exports include the totals", function()
+    local store = pluginWeek()
+    local all = pluginDays(store)
+    local full = History.withArchive(store)
+    same(pluginDays(full), all)
+    full:close()
+    inFolder(function(dir)
+        same(Analysis.export(store, dir, "device").plugins, select(2, all:gsub("\n", "")) + 1)
+        has(readCsv(dir, "plugins"), "device,day,context,plugin,secs,events,callbacks,cpu_us")
+    end)
+    local cut = Text.dayStart(NOW, -2)
+    History.maintain(store, "compress", 0, cut)
+    same(pluginDays(store), all)
+    History.maintain(store, "delete", 0, cut)
+    same(store:query("SELECT min(day) AS day FROM plugin_days")[1].day, Store.day(cut))
+    store:clear()
+    same(pluginDays(store), "")
+end)
+
+test("plugins: the pages rank them, say what was measured and turn measuring on and off", function()
+    local loader = package.loaded.pluginloader
+    package.loaded.pluginloader = { loaded_plugins = { light = { fullname = "Live light" } } }
+    local prefs = {}
+    open(newStore(), prefs)
+    Dashboard.setPlugins = function(on) prefs.plugins = on end
+    Dashboard:goTo("advanced")
+    has(touch("Plugin activity"), "See how much work your plugins do")
+    has(touch("Measure plugins"), "Nothing measured yet.")
+    same(prefs.plugins, true)
     Env.closeAll()
+
+    open(pluginWeek(), prefs)
+    Dashboard.setPlugins = function(on) prefs.plugins = on end
+    Dashboard:goTo("advanced")
+    local text = touch("Plugin activity")
+    has(text, "Live light") has(text, "30 ms") has(text, "10 ms")
+    has(text, "All plugins") has(text, "ms an hour") has(text, "of reading")
+    assert(not text:find("rough estimate"), "no factor for this device")
+    assert(not text:find("sync"))
+    has(touch("Everything else"), "2.1")
+    touch("While reading")
+    Dashboard.device_name = "Kobo_monza"
+    text = touch("Live light")
+    has(text, "75% of plugin CPU") has(text, "600") has(text, "<0.01") has(text, "rough estimate")
+    has(text, "Dashed: not measured.") assert(not text:find("Outlined"))
+    for _, period in ipairs({ "30 days", "Year", "7 days" }) do has(touch(period), "CPU per hour of reading") end
+    Env.closeAll()
+    Dashboard.setPlugins = nil
+    package.loaded.pluginloader = loader
+end)
+
+test("plugins: the smallest share a row, unless there's only one of them", function()
+    local loader = package.loaded.pluginloader
+    package.loaded.pluginloader = {}
+    for count, folded in pairs({ [6] = false, [8] = true }) do
+        local store, work = newStore(), {}
+        for i = 1, count do work["plugin" .. i] = { 1, 0, 0.01 * (count + 1 - i) } end
+        addWork(store, NOW, "reading", 1800, work)
+        store:flush()
+        open(store, { plugins = true })
+        Dashboard:goTo("advanced")
+        local text = touch("Plugin activity")
+        same(text:find("plugin6", 1, true) == nil, folded)
+        if folded then
+            text = touch("3 more plugins")
+            has(text, "plugin6") has(text, "plugin8")
+            assert(not text:find("plugin5", 1, true))
+        end
+        Env.closeAll()
+    end
+    package.loaded.pluginloader = loader
+end)
+
+test("main: measuring plugins survives a restart, and stops with recording", function()
+    local ui, loader = require("ui/uimanager"), package.loaded.pluginloader
+    local queue, schedule, unschedule, next_tick = ui._task_queue, ui.schedule, ui.unschedule, ui.nextTick
+    local call = function(box, ...) return box.f(...) end
+    local mt = { __call = call }
+    local handler = setmetatable({ fname = "onPageUpdate", context = { name = "light" }, f = function() end }, mt)
+    ui._task_queue, ui.schedule = {}, function() end
+    local fresh = ui.schedule
+    package.loaded.pluginloader = { loaded_plugins = { batterylog = { onPageUpdate = handler } } }
+    plugin(function(p, items, path)
+        same(mt.__call, call)
+        p:setPlugins(true)
+        assert(mt.__call ~= call)
+        handler()
+        Env.now = Env.now + 60
+        p:onCharging()
+        same(#Store.new(path, false):query("SELECT * FROM plugin_days WHERE plugin = 'light' AND events = 1"), 1)
+        items["Keep recording"].callback()
+        Env.dialog.ok_callback()
+        same(mt.__call, call) same(ui.schedule, fresh)
+        -- on again with recording, as when KOReader starts
+        local waiting
+        ui.nextTick = function(_, fn, ...) local args = { ... } waiting = function() fn(unpack(args)) end end
+        items["Keep recording"].callback()
+        same(mt.__call, call)
+        waiting()
+        assert(mt.__call ~= call)
+        p:setPlugins(false)
+        same(mt.__call, call)
+        package.loaded.pluginloader = { loaded_plugins = {} }
+        p:setPlugins(true)
+        same(p:status().plugins_unsupported, true)
+        same(p:status().error, nil)
+        -- a fault in recording takes the hooks away too
+        package.loaded.pluginloader = { loaded_plugins = { batterylog = { onPageUpdate = handler } } }
+        p:setPlugins(true)
+        assert(mt.__call ~= call)
+        logger.warn = function() end
+        local read = Collector.read
+        Collector.read = function() error("broken") end
+        for _ = 1, 3 do p:onSuspend() end
+        Collector.read = read
+        same(mt.__call, call)
+    end)
+    ui._task_queue, ui.schedule, ui.unschedule, ui.nextTick = queue, schedule, unschedule, next_tick
+    package.loaded.pluginloader = loader
 end)
 
 ------------------------------------------------------------ run

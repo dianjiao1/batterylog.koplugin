@@ -22,7 +22,7 @@ local CYCLE_COLUMNS = { "first", "last", "start_ts", "end_ts", "secs", "level_fr
 -- The version of the tables, kept in the file (PRAGMA user_version). Files from
 -- before 0.6 say 0. To change a table: raise this, and bring older files up to
 -- date in Store:prepare. The view needs no version: it is compared as text.
-local VERSION = 4 -- one drain source per discharge stretch; compressed history
+local VERSION = 5 -- plugin totals per day
 
 -- What SQLite may keep next to the database.
 local SIDE_FILES = { "-wal", "-shm", "-journal" }
@@ -163,7 +163,7 @@ end
 --- on_damaged(), if given, is called when a damaged file was set aside.
 function Store.new(path, use_wal, on_damaged, delayed_gauge)
     return setmetatable({ path = path, use_wal = use_wal, on_damaged = on_damaged,
-                          delayed_gauge = delayed_gauge, samples = {}, procs = {} }, Store)
+                          delayed_gauge = delayed_gauge, samples = {}, procs = {}, plugin_days = {} }, Store)
 end
 
 -- A damaged file can't be written again, so recording would stop for good. If
@@ -212,8 +212,8 @@ function Store:prepare(conn)
         conn:exec("CREATE TABLE IF NOT EXISTS procs (start_ts NUMERIC, end_ts NUMERIC, "
             .. "mode TEXT, name TEXT, cpu_s NUMERIC)")
         local version = tonumber(conn:rowexec("PRAGMA user_version")) or 0
-        if version < VERSION then
-            -- No version has changed the recorded rows, only what is worked out from them.
+        if version < 4 then
+            -- None of these changed the recorded rows, only what is worked out from them.
             conn:exec("DROP TABLE IF EXISTS cycles")
             conn:exec("DROP TABLE IF EXISTS stretches")
             conn:exec("CREATE TABLE cycles (" .. table.concat(CYCLE_COLUMNS, " NUMERIC, ") .. " NUMERIC)")
@@ -222,8 +222,14 @@ function Store:prepare(conn)
             -- holds all but the payload, so that counting never reads the blocks
             conn:exec("CREATE INDEX archive_span ON archive (kind, lo, hi, n)")
             Store.rebuild(conn)
-            conn:exec("PRAGMA user_version = " .. VERSION)
         end
+        if version < 5 then
+            -- plugin '' holds the time measured. day is the local date, as 20261230.
+            conn:exec("CREATE TABLE plugin_days (day INTEGER, context TEXT, plugin TEXT, secs NUMERIC DEFAULT 0, "
+                .. "events INTEGER DEFAULT 0, callbacks INTEGER DEFAULT 0, cpu_us INTEGER DEFAULT 0, "
+                .. "PRIMARY KEY (day, context, plugin)) WITHOUT ROWID")
+        end
+        if version < VERSION then conn:exec("PRAGMA user_version = " .. VERSION) end
         conn:exec("CREATE INDEX IF NOT EXISTS samples_ts ON samples (ts)")
         conn:exec("CREATE INDEX IF NOT EXISTS procs_end ON procs (end_ts)")
         -- only written when it changed, not at every start
@@ -238,12 +244,13 @@ function Store:prepare(conn)
     end
 end
 
-local function insert(conn, table_name, columns, rows)
+-- conflict: what to do with a row whose key exists, as SQL
+local function insert(conn, table_name, columns, rows, conflict)
     if #rows == 0 then return end
     local marks = {}
     for i = 1, #columns do marks[i] = "?" end
-    local stmt = conn:prepare(string.format("INSERT INTO %s (%s) VALUES (%s)",
-        table_name, table.concat(columns, ", "), table.concat(marks, ", ")))
+    local stmt = conn:prepare(string.format("INSERT INTO %s (%s) VALUES (%s) %s",
+        table_name, table.concat(columns, ", "), table.concat(marks, ", "), conflict or ""))
     for _, row in ipairs(rows) do
         stmt:clearbind():reset()
         for i, name in ipairs(columns) do
@@ -281,8 +288,34 @@ end
 Store.columns = { samples = { "id", unpack(SAMPLE_COLUMNS) }, procs = PROC_COLUMNS }
 Store.insert = insert
 
+function Store.day(ts) return tonumber(os.date("%Y%m%d", ts)) end
+
+--- Adds to the totals of ts's day. They wait in memory with the samples.
+-- plugin "" holds the seconds measured; cpu is in seconds
+function Store:addPlugin(ts, context, plugin, secs, events, callbacks, cpu)
+    local day = Store.day(ts)
+    local key = day .. context .. plugin
+    local r = self.plugin_days[key]
+    if not r then
+        r = { day = day, context = context, plugin = plugin, secs = 0, events = 0, callbacks = 0, cpu = 0 }
+        self.plugin_days[key] = r
+    end
+    r.secs, r.events, r.callbacks, r.cpu = r.secs + secs, r.events + events, r.callbacks + callbacks, r.cpu + cpu
+end
+
+local function insertPlugins(conn, plugin_days)
+    local rows = {}
+    for _, r in pairs(plugin_days) do
+        r.cpu_us = math.floor(r.cpu * 1e6 + 0.5)
+        rows[#rows + 1] = r
+    end
+    insert(conn, "plugin_days", { "day", "context", "plugin", "secs", "events", "callbacks", "cpu_us" }, rows,
+        "ON CONFLICT (day, context, plugin) DO UPDATE SET secs = secs + excluded.secs, events = events + excluded.events, "
+        .. "callbacks = callbacks + excluded.callbacks, cpu_us = cpu_us + excluded.cpu_us")
+end
+
 function Store:flush()
-    if #self.samples + #self.procs == 0 then return end
+    if #self.samples + #self.procs == 0 and not next(self.plugin_days) then return end
     self:write(function(conn)
         if #self.samples > 0 then
             local previous = tonumber(conn:rowexec("SELECT COALESCE(MAX(id), 0) FROM samples"))
@@ -290,8 +323,9 @@ function Store:flush()
             extendStretches(conn, previous)
         end
         insert(conn, "procs", PROC_COLUMNS, self.procs)
+        insertPlugins(conn, self.plugin_days)
     end)
-    self.samples, self.procs = {}, {}
+    self.samples, self.procs, self.plugin_days = {}, {}, {}
 end
 
 function Store:keepCycles(rows)
@@ -348,9 +382,9 @@ function Store:close() end
 
 function Store:clear()
     self:write(function(conn)
-        for _, name in ipairs({ "samples", "procs", "cycles", "stretches", "archive" }) do conn:exec("DELETE FROM " .. name) end
+        for _, name in ipairs({ "samples", "procs", "cycles", "stretches", "archive", "plugin_days" }) do conn:exec("DELETE FROM " .. name) end
     end)
-    self.samples, self.procs = {}, {}
+    self.samples, self.procs, self.plugin_days = {}, {}, {}
     os.remove(self:damagedPath())
     for _, tail in ipairs(SIDE_FILES) do os.remove(self:damagedPath() .. tail) end
 end

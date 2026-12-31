@@ -20,6 +20,8 @@ to jump to another month or year. You see how many records that is before you co
   **Records → Return to the ordinary view** or close Battery log. The copy takes time and temporary storage to
   build. New readings appear next time.
 
+Deleting also removes the plugin totals of those days. Compressing leaves them on the Plugin activity page.
+
 Compressing or deleting doesn't make the database file smaller. The space is reused for new records.
 
 ## Dates and backups

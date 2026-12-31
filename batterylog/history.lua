@@ -52,6 +52,7 @@ function History.withArchive(store)
                     kind, names, names, kind))
             end
         end, true)
+        db:exec("INSERT INTO main.plugin_days SELECT * FROM live.plugin_days")
         Store.rebuild(db)
         db:exec("COMMIT")
         db:exec("DETACH live")
@@ -203,6 +204,8 @@ function History.maintain(store, action, from, to)
         count = samples + move(c, "procs", from, to, action == "compress")
         if action == "delete" then
             count = count + archivedIn(c, "samples", from, to, true) + archivedIn(c, "procs", from, to, true)
+            -- small, so never compressed and not among the records counted
+            c:exec("DELETE FROM plugin_days WHERE " .. range("day", Store.day(from), Store.day(to)))
         end
         if samples > 0 then Store.rebuild(c) end
     end)

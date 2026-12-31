@@ -3,6 +3,7 @@
 -- involve charging are left out, and so is time that wasn't recorded (modes
 -- "off" and "unknown") unless it is asked for.
 
+local Store = require("batterylog/store")
 local _ = require("batterylog/gettext")
 local T = require("ffi/util").template
 
@@ -634,7 +635,53 @@ local function csvValue(v)
     return v
 end
 
---- Writes intervals.csv, samples.csv and processes.csv into dir, a row at a
+-- The most battery, in %, that a second of processor time is likely to use, per
+-- device model. The upper end of an hour's test with a known load:
+-- docs/plugin-measurement-proposal.md
+local PER_CPU_SECOND = { Kobo_monza = 0.0017 } -- Libra Colour
+
+function Analysis.cpuDrain(model) return PER_CPU_SECOND[model] end
+
+--- What plugins did from a midnight on: { reading, other }, each { secs
+-- (measured), cpu (seconds), { plugin, events, callbacks, cpu } }, busiest first
+function Analysis.plugins(store, since)
+    local result = { reading = { secs = 0, cpu = 0 }, other = { secs = 0, cpu = 0 } }
+    for __, r in ipairs(store:query(string.format([[
+        SELECT context, plugin, SUM(secs) AS secs, SUM(events) AS events, SUM(callbacks) AS callbacks, SUM(cpu_us) AS cpu_us
+        FROM plugin_days WHERE day >= %d GROUP BY context, plugin ORDER BY cpu_us DESC, plugin]], Store.day(since)))) do
+        local group = result[r.context]
+        if r.plugin == "" then group.secs = r.secs
+        else
+            r.cpu = r.cpu_us / 1e6
+            group.cpu = group.cpu + r.cpu
+            group[#group + 1] = r
+        end
+    end
+    return result
+end
+
+--- How long you read, measured or not, also while charging
+function Analysis.readingTime(store, since)
+    return store:query(string.format([[SELECT COALESCE(SUM(secs), 0) AS secs FROM intervals
+        WHERE mode = 'awake' AND context = 'reader' AND secs < %d AND start_ts >= %d AND %s]],
+        14 * DAY, since, between(since)))[1].secs
+end
+
+--- One plugin's CPU while reading, in the spans that begin at these midnights:
+-- { from, secs (measured), cpu (seconds) }
+function Analysis.pluginTrend(store, plugin, starts)
+    local spans, at = {}, 1
+    for i, from in ipairs(starts) do spans[i] = { from = from, day = Store.day(from), secs = 0, cpu = 0 } end
+    for __, r in ipairs(store:query(string.format([[SELECT day, secs, cpu_us FROM plugin_days
+        WHERE day >= %d AND context = 'reading' AND plugin IN ('', %s) ORDER BY day]], spans[1].day, quote(plugin)))) do
+        while spans[at + 1] and r.day >= spans[at + 1].day do at = at + 1 end
+        local span = spans[at]
+        span.secs, span.cpu = span.secs + r.secs, span.cpu + r.cpu_us / 1e6
+    end
+    return spans
+end
+
+--- Writes intervals.csv, samples.csv, processes.csv and plugins.csv into dir, a row at a
 -- time: a year of samples is too much to hold in memory on a reader.
 function Analysis.export(store, dir, device_name, with_titles)
     store:flush()
@@ -643,6 +690,7 @@ function Analysis.export(store, dir, device_name, with_titles)
         { "intervals", "intervals", "id" },
         { "samples", "samples", "id" },
         { "processes", "procs", "end_ts, cpu_s DESC" },
+        { "plugins", "plugin_days", "day, context, plugin" },
     }) do
         local columns = {}
         for i, c in ipairs(store:query("PRAGMA table_info(" .. t[2] .. ")")) do columns[i] = c.name end

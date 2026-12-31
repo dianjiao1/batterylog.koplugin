@@ -28,7 +28,7 @@ local function settings()
     return G_reader_settings:readSetting(SETTINGS_KEY) or G_reader_settings:readSetting(SETTINGS_KEY, {})
 end
 
-local DEFAULTS = { enabled = true, processes = true, interval = 120, record_titles = false }
+local DEFAULTS = { enabled = true, processes = true, interval = 120, record_titles = false, plugins = false }
 
 local function setting(key)
     local value = settings()[key]
@@ -89,6 +89,7 @@ local function record(fn, ...)
         faults, fault = 0, nil
     else
         faults, fault = faults + 1, tostring(err)
+        if faults >= MAX_FAULTS then pcall(recorder.stopPlugins, recorder) end
         logger.warn("batterylog:", faults >= MAX_FAULTS and "stopped recording:" or "could not record:", err)
     end
 end
@@ -140,6 +141,16 @@ local function pollInput(r)
     r:poll(setting("interval"), (screenContext()))
 end
 
+-- Only once KOReader has listed this plugin: its handlers lead to all others.
+local function startPlugins(r)
+    if r.plugins or not setting("plugins") then return end
+    local loaded = require("pluginloader").loaded_plugins
+    local own = loaded and loaded.batterylog
+    local session = require("batterylog/activity").start(UIManager, own and own.onPageUpdate)
+    r.plugins_unsupported = not session -- by this version of KOReader
+    if session then r:startPlugins(session) end
+end
+
 function BatteryLog:start()
     if not self.hooked then -- once per object, however often recording is toggled
         UIManager.event_hook:registerWidget("InputEvent", self)
@@ -157,6 +168,7 @@ function BatteryLog:start()
     else
         recorder = newRecorder()
         sample("start")
+        if setting("plugins") then UIManager:nextTick(record, startPlugins) end
     end
 end
 
@@ -241,6 +253,7 @@ function showLog(self, archived)
             device_name = Device.model,
             now = function() return Collector.read(env()) end,
             setProcesses = function(on) self:setProcesses(on) end,
+            setPlugins = function(on) self:setPlugins(on) end,
             status = function() return self:status() end,
             setRecording = function(on) self:setRecording(on) end,
             stopRecording = function(done) self:stopRecording(done) end,
@@ -268,12 +281,13 @@ end
 --- { enabled, error (nil if all is well), stopped (it won't try again by itself) }
 function BatteryLog:status()
     return { enabled = setting("enabled"), stopped = faults >= MAX_FAULTS,
+             plugins_unsupported = recorder and recorder.plugins_unsupported,
              error = fault or (recorder and #store.samples > 0 and recorder.write_error) or nil }
 end
 
 function BatteryLog:setRecording(on)
     if on and recorder and faults < MAX_FAULTS then return end
-    if recorder then sample("off") end
+    record(Recorder.stop)
     settings().enabled = on
     recorder, faults, fault = nil, 0, nil
     if on then self:start() end
@@ -283,6 +297,11 @@ function BatteryLog:setProcesses(on)
     if setting("processes") == on then return end
     settings().processes = on
     record(Recorder.resetProcesses)
+end
+
+function BatteryLog:setPlugins(on)
+    settings().plugins = on
+    record(on and startPlugins or Recorder.stopPlugins)
 end
 
 --- Asks first, then calls done.

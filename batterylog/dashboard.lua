@@ -149,8 +149,8 @@ function Dashboard:tab(key, build)
         self.main.on_close = function()
             self.store:close()
             self:forget()
-            self.setProcesses, self.stopRecording, self.openLog = nil, nil, nil
-            self.main, self.status, self.setRecording = nil, nil, nil
+            for key in pairs(self.callbacks) do self[key] = nil end
+            self.main = nil
         end
     end
     return self.main
@@ -963,15 +963,19 @@ function Dashboard:overviewPage()
 end
 
 -- opts: store, prefs (a table that is kept), export_dir, device_name, now() ->
---  the current reading, status() -> { enabled, error, stopped }, setRecording(on),
---  setProcesses(on), stopRecording(done) (asks first), setting(key) -> its value
+--  the current reading, status() -> { enabled, error, stopped, plugins_unsupported }, setRecording(on),
+--  setProcesses(on), setPlugins(on), stopRecording(done) (asks first), setting(key) -> its value
 --  or default, removeTitles(), openLog(archived) (starts again, with or without compressed records)
 function Dashboard:show(opts)
     if self.store and self.store ~= opts.store then
         self.store:close()
         self:forget()
     end
-    for key, value in pairs(opts) do self[key] = value end
+    self.callbacks = {}
+    for key, value in pairs(opts) do
+        self[key] = value
+        if type(value) == "function" then self.callbacks[key] = true end
+    end
     -- 0 was "All time" before 0.4
     local prefs = self.prefs
     if prefs.level_days == 0 then prefs.level_days = YEAR end
