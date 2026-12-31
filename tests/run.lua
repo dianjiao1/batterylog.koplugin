@@ -974,7 +974,7 @@ end)
 
 test("store: the file says which version its tables have", function()
     local store = newStore()
-    same(store:query("PRAGMA user_version")[1].user_version, 5)
+    same(store:query("PRAGMA user_version")[1].user_version, 6)
     makeOld(store, 0)
     store:write(function(conn) -- as 0.5 left it
         conn:exec("DROP TABLE cycles")
@@ -983,7 +983,7 @@ test("store: the file says which version its tables have", function()
     end)
     local again = Store.new(store.path, false)
     same(#again:query("SELECT secs FROM cycles"), 0)
-    same(again:query("PRAGMA user_version")[1].user_version, 5)
+    same(again:query("PRAGMA user_version")[1].user_version, 6)
 end)
 
 test("store: upgrading version 1 keeps raw records and resets cached cycles", function()
@@ -1236,6 +1236,34 @@ test("intervals: bad readings before the period rule out the whole gauge stretch
             near(r.d, start == 0 and 4 or 1, kind)
         end
     end
+end)
+
+-- 9 hours of use with a gauge, then the cable goes in and upsets it.
+local function upsetByPlug()
+    local store, at, _, path = history()
+    at(0, "start", { batt = 90, charge_now = 900000, charge_full = 1000000 })
+    for i = 1, 9 do at(HOUR, "tick", { batt = 90 - i, charge_now = 900000 - i * 10000 }) end
+    at(60, "charging", { charging = 1, charge_now = 860000, charge_full = 1090000 })
+    store:flush()
+    return store, path
+end
+
+test("intervals: a gauge upset by the cable keeps the discharge before it", function()
+    local store = upsetByPlug()
+    local r = store:query("SELECT SUM(used_gauge) g, SUM(drop_pct) d FROM intervals WHERE charging = 0")[1]
+    same(r.g, 9)
+    near(r.d, 9)
+end)
+
+test("store: version 5 gets its stretches again", function()
+    local store, path = upsetByPlug()
+    store:write(function(conn)
+        conn:exec("UPDATE stretches SET valid = 0, used_gauge = 0")
+        conn:exec("PRAGMA user_version = 5")
+    end)
+    local again = Store.new(path, false)
+    same(again:query("SELECT SUM(used_gauge) g FROM intervals")[1].g, 9)
+    same(again:query("PRAGMA user_version")[1].user_version, 6)
 end)
 
 test("cycles: complete when the kernel says it is unplugged a moment after the event", function()

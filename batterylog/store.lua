@@ -22,7 +22,7 @@ local CYCLE_COLUMNS = { "first", "last", "start_ts", "end_ts", "secs", "level_fr
 -- The version of the tables, kept in the file (PRAGMA user_version). Files from
 -- before 0.6 say 0. To change a table: raise this, and bring older files up to
 -- date in Store:prepare. The view needs no version: it is compared as text.
-local VERSION = 5 -- plugin totals per day
+local VERSION = 6 -- stretches end before a reading that plugging in upset
 
 -- What SQLite may keep next to the database.
 local SIDE_FILES = { "-wal", "-shm", "-journal" }
@@ -48,6 +48,8 @@ local CHARGING = [[CASE WHEN a.charging = 1 OR (b.charging = 1 AND b.reason <> '
 -- stretch, carry forward its start and any bad reading. The endpoints can
 -- come back into agreement, so test their drop again on every extension.
 -- A gauge that stands still while the level falls may be stuck.
+-- Plugging in can upset the gauge at once. That reading must not cost the whole
+-- discharge before it its gauge: the stretch then ends one interval earlier.
 local function extendStretches(conn, previous, stop)
     conn:exec(string.format([[
         WITH steps AS (
@@ -57,6 +59,7 @@ local function extendStretches(conn, previous, stop)
                         THEN 1 ELSE 0 END AS valid
             FROM samples a JOIN samples b ON b.id = a.id + 1
             WHERE a.id >= %d AND a.id < %d AND (]] .. CHARGING .. [[) = 0
+              AND NOT (b.reason = 'charging' AND COALESCE(b.charge_full <> a.charge_full OR b.charge_now > a.charge_now, 0))
         ), runs AS (
             SELECT MIN(id) AS first, MAX(id) AS last, MIN(valid) AS valid
             FROM steps GROUP BY run
@@ -222,7 +225,6 @@ function Store:prepare(conn)
             conn:exec("CREATE TABLE archive (id INTEGER PRIMARY KEY, kind TEXT, lo INTEGER, hi INTEGER, n INTEGER, payload BLOB NOT NULL)")
             -- holds all but the payload, so that counting never reads the blocks
             conn:exec("CREATE INDEX archive_span ON archive (kind, lo, hi, n)")
-            Store.rebuild(conn)
         end
         if version < 5 then
             -- plugin '' holds the time measured. day is the local date, as 20261230.
@@ -230,6 +232,7 @@ function Store:prepare(conn)
                 .. "events INTEGER DEFAULT 0, callbacks INTEGER DEFAULT 0, cpu_us INTEGER DEFAULT 0, "
                 .. "PRIMARY KEY (day, context, plugin)) WITHOUT ROWID")
         end
+        if version < 6 then Store.rebuild(conn) end
         if version < VERSION then conn:exec("PRAGMA user_version = " .. VERSION) end
         conn:exec("CREATE INDEX IF NOT EXISTS samples_ts ON samples (ts)")
         conn:exec("CREATE INDEX IF NOT EXISTS procs_end ON procs (end_ts)")

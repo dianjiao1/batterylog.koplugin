@@ -85,6 +85,9 @@ right state came within 4 seconds. Asleep, nothing else would correct it until t
 count as charging. If the state is still charging when the unplug event arrives, one more sample follows after 4
 seconds, while the device is awake anyway.
 
+**Plugging in.** The same gauge can jump the moment the cable goes in. If the sample at that moment shows a different
+full capacity or more charge, the interval that it ends uses the whole percentage. The discharge before it keeps the gauge.
+
 **Standby.** Live measurements shows the current KOReader capability and autostandby setting. A missing or
 unsupported counter leaves standby time blank in new records. Older zeros cannot tell us whether standby
 was enabled. Standby between inputs is separate from sleep.
@@ -163,7 +166,7 @@ To find the source for an interval, the view looks up the nearest stretch start 
 The `used_gauge` column identifies the source of each measured drop. Coverage counts overlapping wall-clock
 seconds once and includes charging. The two drain source totals exclude charging.
 
-**The file says which version its tables have** (`PRAGMA user_version`, now 5). To change a table, raise `VERSION`
+**The file says which version its tables have** (`PRAGMA user_version`, now 6). To change a table, raise `VERSION`
 in `batterylog/store.lua` and bring older files up to date in `Store:prepare`. The view needs no version: the plugin
 replaces it whenever its text has changed.
 
@@ -171,9 +174,10 @@ replaces it whenever its text has changed.
 
 Version 4 added the `archive` table. No version so far has changed the recorded rows, so files older than that all
 take the same step: keep the samples and process readings, and rebuild the cycles and stretches from them. Version 5
-only adds `plugin_days`: a row per day, context and plugin, and one with an empty name that holds the time measured.
+added `plugin_days`: a row per day, context and plugin, and one with an empty name that holds the time measured.
 The totals are written in the same transaction as the samples. They are small, so they are deleted by date but
-never compressed or counted as records.
+never compressed or counted as records. Version 6 rebuilds the stretches, which now end before a gauge reading that
+plugging in upset.
 
 `batterylog/history.lua` handles date selection, compression, deletion and opening the combined history. The normal
 dashboard and export only read active data. No timer or recording event starts maintenance. A manual selection
