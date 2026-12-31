@@ -246,10 +246,16 @@ can reflect both. Tap it to compare light levels.
 
 ### Does recording drain the battery?
 
-I haven't measured the overhead on a device yet. Battery log never wakes the device. It records changes
+Very little. My rough estimate is under 0.01% of the battery per hour of reading, less than 1% of what reading
+itself uses. While the device sleeps, the plugin does nothing.
+
+That figure is worked out, not measured directly: the plugin's processor time on a Kobo Libra Colour, times the
+battery used per second of processor time in an hour's test on that device. It leaves out storage writes and the
+extra work of **Measure plugins**. Other devices may differ.
+
+Battery log never wakes the device. It records changes
 such as opening a book, plugging in the charger, adjusting the light, going to sleep or waking up.
 By default, a tap or button press also triggers a reading if the last one was over two minutes ago.
-While the device sleeps, the plugin does nothing.
 
 ### How much space does it use?
 

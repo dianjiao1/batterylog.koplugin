@@ -38,7 +38,11 @@ seconds after you wake the device, because the light and Wi-Fi take a moment to 
 
 A sample reads about a dozen small files. The plugin writes its rows ten at a time. It also writes them when the
 device goes to sleep, you plug it in or unplug it, a book closes, and KOReader saves its settings or exits. It
-never turns on Wi-Fi or anything else. I haven't measured its cost on a device yet.
+never turns on Wi-Fi or anything else. Its own cost is estimated, not measured: on a Kobo Libra Colour a sample took 3.4 ms
+of CPU, a process snapshot 12.6 ms and writing four samples 5.8 ms. At one of each sample and snapshot every two
+minutes that is about 0.5 CPU seconds an hour, or about 0.001% of the battery at the upper factor in
+[the measurement doc](plugin-measurement-proposal.md#estimating-battery-use). The README says under 0.01% to allow for
+what CPU time leaves out.
 
 ## How it calculates the numbers
 

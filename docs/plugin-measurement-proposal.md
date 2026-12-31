@@ -1,6 +1,6 @@
 # Plugin CPU measurement
 
-Built on this branch, and not yet run on a device in this form. Measuring is a switch, off by default, that can stay
+Released in 0.8.0 after short runs on a Kobo Libra Colour and a Kindle Paperwhite. Measuring is a switch, off by default, that can stay
 on for days or months. It keeps small daily totals in the database. An earlier draft measured randomly chosen
 two-minute windows. Kobo tests showed no need for that, see below.
 
