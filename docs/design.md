@@ -111,6 +111,12 @@ The plugin needs 5 sleeps of 3 hours or longer to know what is usual. It blames 
 used at least 3 times their usual processor time, at least 5 seconds an hour more, and at least half of that night's
 extra.
 
+**Did it suspend?** KOReader measures how long the processor was really stopped. On the Paperwhite, Oasis and Libra
+Colour that was 92 to 100% of every sleep of half an hour or more off the charger. A sleep that falls short by at
+least 15 minutes and a fifth of its length is marked. That is named as the likely cause of an unusual sleep if Wi-Fi
+wasn't, and if the share is at least twice this device's median over five or more sleeps. Until a device has
+reported any suspend it gets no such figure: there, 0 means that KOReader can't measure it.
+
 **A day.** *Used a day* and *In use a day* cover full days only. Today and the day recording began would pull them
 down.
 

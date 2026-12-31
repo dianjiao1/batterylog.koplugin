@@ -1570,6 +1570,56 @@ test("sleeps: a glance at a Kobo with a late gauge counts once", function()
     near(sleeps[1].drop, 0.7)
 end)
 
+-- Nights of 8 hours; suspended[i] is how many hours of night i it was, or nil.
+local function nights(suspended, lost)
+    local store, at, row = history(NOW - (#lost + 1) * DAY)
+    at(0, "start")
+    for i, drop in ipairs(lost) do
+        at(HOUR, "suspend", { mode = "sleep", suspend_s = 0 })
+        row.suspend_s = suspended[i] and suspended[i] * HOUR
+        at(8 * HOUR, "resume", { mode = "awake", batt = row.batt - drop })
+        at(15 * HOUR, "tick", { suspend_s = 0 })
+    end
+    return store
+end
+
+test("sleeps: one that didn't suspend is named, with that as the likely cause", function()
+    local store = nights({ 7.9, 7.9, 7.9, 7.9, 7.9, 2 }, { 1, 1, 1, 1, 1, 12 })
+    local sleeps = Analysis.sleeps(store, 0)
+    same(sleeps[1].kept_awake, nil)
+    near(sleeps[6].kept_awake, 6 * HOUR)
+    same(select(2, Analysis.sleepProcesses(store, sleeps[6])), "awake")
+    open(store)
+    has(Env.paint(), "It didn't suspend properly")
+    Dashboard:sleepPage(sleeps[6])
+    has(Env.paint(), "Something kept it from suspending")
+    has(Env.paint(), "25% of the time")
+    Env.closeAll()
+    Dashboard:sleepPage(sleeps[1])
+    has(Env.paint(), "99% of the time")
+    Env.closeAll()
+end)
+
+test("sleeps: being awake is no cause if it is like that every night, or wasn't measured yet", function()
+    local every = Analysis.sleeps(nights({ 6, 6, 6, 6, 6, 6 }, { 1, 1, 1, 1, 1, 12 }), 0)
+    near(every[6].kept_awake, 2 * HOUR)
+    same(every[6].kept_longer, nil)
+    local later = Analysis.sleeps(nights({ 0, 0, 7.9, 7.9, 7.9, 7.9 }, { 1, 1, 1, 1, 1, 1 }), 0)
+    same(later[1].suspended, nil)
+    near(later[3].suspended, 7.9 * HOUR)
+    -- the first sleep of the period keeps its mark
+    near(Analysis.sleeps(nights({ 0.1, 7.9 }, { 5, 1 }), 0)[1].kept_awake, 7.9 * HOUR)
+end)
+
+test("sleeps: nothing is said of suspending where KOReader can't measure it", function()
+    for _, hours in ipairs({ { 0, 0, 0, 0, 0, 0 }, {} }) do
+        local sleeps = Analysis.sleeps(nights(hours, { 1, 1, 1, 1, 1, 12 }), 0)
+        same(sleeps[6].unusual, true)
+        same(sleeps[6].kept_awake, nil)
+        same(sleeps[6].suspended, nil)
+    end
+end)
+
 local function cycleList(store)
     local lines = {}
     for i, c in ipairs(Analysis.cycles(store)) do

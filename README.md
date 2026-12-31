@@ -96,6 +96,8 @@ each one cost. Tap **Unusual** or the **More than usual** count to see just the 
 On MediaTek Kobos, the battery gauge may update a few seconds after waking. If the gauge barely moved during
 sleep and jumps by at least 2 mAh within five seconds of waking, Battery log can count the change with
 sleep. This estimate also applies to older records. Smaller changes stay where they were recorded.
+**Suspended** shows how much of the time the processor was really stopped, normally over 90%. If the device was kept
+running for a good part of a sleep, the list says so. Devices that don't measure this leave it out.
 The sleep details show CPU time to help identify busy processes. CPU time cannot tell you the exact battery use of a process.
 
 ### "How much does the light cost? And Wi-Fi?"

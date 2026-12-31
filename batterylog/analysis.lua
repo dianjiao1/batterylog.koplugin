@@ -407,14 +407,18 @@ function Analysis.stretches(timeline, key)
 end
 
 local LONG_SLEEP = 3 * HOUR
+local KEPT_AWAKE = 15 * 60 -- and a fifth of the sleep; going to sleep and waking take up to 4 minutes an hour
 local WOKEN_FOR = 180 -- a glance at the clock doesn't make two nights of one
 
 --- Sleeps of an hour or more, oldest first: { start_ts, end_ts, secs, drop,
 --  rate, usual (what one this long usually costs), unusual }. A sleep is
 --  unusual if it lost over 2.5 times as much as this device's sleeps usually do
 --  and at least 3% more; it takes 5 long ones to know what is usual.
+--  suspended: seconds of it the processor was really stopped, nil if not known.
+--  kept_awake: the seconds it wasn't, if that is far more than it should be.
+--  kept_longer: that is also at least twice the share usual for this device.
 function Analysis.sleeps(store, since)
-    local list, last = {}, nil
+    local list, last, measured = {}, nil, false
     -- What a glance cost, by the same reading as the sleeps around it. The end of
     -- the last one comes from its drop: the view may have moved it (WAKE_JOIN).
     local function glance(before, r)
@@ -424,30 +428,49 @@ function Analysis.sleeps(store, since)
         return before.batt_end - r.batt_start
     end
     for __, r in ipairs(store:query(string.format([[
-            SELECT id, start_ts, end_ts, secs, drop_pct, batt_start, batt_end, used_gauge, charge_full,
+            SELECT id, start_ts, end_ts, secs, drop_pct, batt_start, batt_end, used_gauge, charge_full, suspend_s,
                    (SELECT charge_now FROM samples WHERE id = intervals.id) AS charge FROM intervals
             WHERE mode = 'sleep' AND charging = 0 AND %s AND %s ORDER BY id]],
             USABLE, between(since)))) do
         local gap = last and r.start_ts - last.end_ts
         if last and (r.id == last.id + 1 or (gap >= 0 and gap <= WOKEN_FOR and r.batt_start <= last.batt_end)) then
             last.drop = last.drop + r.drop_pct + glance(last, r)
+            last.asleep = last.asleep + r.secs
+            last.suspended = last.suspended and r.suspend_s and last.suspended + r.suspend_s
             last.secs = last.secs + r.secs + math.max(gap, 0)
             last.id, last.end_ts, last.batt_end = r.id, r.end_ts, r.batt_end
         else
             last = { id = r.id, start_ts = r.start_ts, end_ts = r.end_ts, secs = r.secs, drop = r.drop_pct,
-                     batt_start = r.batt_start, batt_end = r.batt_end, runs = 1 }
+                     batt_start = r.batt_start, batt_end = r.batt_end, runs = 1,
+                     asleep = r.secs, suspended = r.suspend_s }
             list[#list + 1] = last
         end
         last.full = r.used_gauge == 1 and r.charge_full or nil
         last.noise = math.max(last.noise or 0, runWeight(last.full, true))
         last.charge_end = last.full and r.charge - r.drop_pct * r.charge_full / 100
     end
-    local sleeps, rates = {}, {}
+    local sleeps, rates, shares = {}, {}, {}
     for __, s in ipairs(list) do
+        -- where KOReader can't measure it, it always says 0
+        measured = measured or (s.suspended or 0) > 0
+        if not measured then s.suspended = nil end
         if s.secs >= HOUR then
             sleeps[#sleeps + 1] = Analysis.judge(s)
             s.long = s.secs >= LONG_SLEEP
             if s.long then rates[#rates + 1] = s.rate end
+            if s.suspended then
+                local kept = s.asleep - s.suspended
+                shares[#shares + 1] = kept / s.asleep
+                if kept >= KEPT_AWAKE and kept >= s.asleep / 5 then s.kept_awake = kept end
+            end
+        end
+    end
+    -- a device that is always up for a while loses no more by it in a bad night
+    if #shares >= 5 then
+        table.sort(shares)
+        local median = shares[math.ceil(#shares / 2)]
+        for __, s in ipairs(sleeps) do
+            s.kept_longer = s.kept_awake and s.kept_awake / s.asleep >= 2 * median or nil
         end
     end
     if #rates >= 5 then
@@ -661,13 +684,15 @@ end
 
 --- What ran during a sleep, next to the other sleeps around it: a list of
 --  { name, per_hour, usual }, furthest above its usual first, or nil if there's
---  too little to compare with; and "wifi" if Wi-Fi made most of the difference.
+--  too little to compare with; and "wifi" if Wi-Fi made most of the difference,
+--  or else "awake" if the device was kept from suspending more than usual.
 function Analysis.sleepProcesses(store, s)
+    local awake = s.kept_longer and "awake" or nil
     local now, now_secs = Analysis.processes(store, s.start_ts, s.end_ts)
     local all, all_secs = Analysis.processes(store, s.start_ts - 60 * DAY, s.end_ts + 60 * DAY)
     local own, others = now_secs.sleep or 0, all_secs.sleep or 0
     others = others - own
-    if own == 0 or others < s.secs * 2 then return nil end
+    if own == 0 or others < s.secs * 2 then return nil, awake end
     local mine, usual = {}, {}
     for __, p in ipairs(now.sleep) do mine[p.name] = p.cpu_s end
     for __, p in ipairs(all.sleep) do
@@ -681,7 +706,7 @@ function Analysis.sleepProcesses(store, s)
     end
     table.sort(now.sleep, function(a, b) return a.per_hour - a.usual > b.per_hour - b.usual end)
     local more = wifi - wifi_usual
-    return now.sleep, more >= 5 and wifi >= 3 * wifi_usual and more >= extra / 2 and "wifi" or nil
+    return now.sleep, more >= 5 and wifi >= 3 * wifi_usual and more >= extra / 2 and "wifi" or awake
 end
 
 ------------------------------------------------------------ CSV export

@@ -625,12 +625,19 @@ function Dashboard:sleepPage(s)
             { caption = _("Asleep for"), figure = figure, unit = unit },
         }) }
         if s.unusual then
-            add(blocks, Block.band(cause == "wifi" and _("Likely cause") or _("Cause unknown")),
+            add(blocks, Block.band(cause and _("Likely cause") or _("Cause unknown")),
                 Block.text(cause == "wifi"
                     and _("Wi-Fi was busy while it slept. Turn it off before you put it down.")
+                    or cause == "awake" and _("Something kept it from suspending. If it repeats, restart the device.")
                     or _("Once is no worry. If it repeats, restart the device."), { rule = true }))
         end
         add(blocks, Block.level{ timeline = timeline, from = from, to = to, strip = true }, stateLegend(timeline, true))
+        if s.suspended then
+            add(blocks, Block.row{ text = _("Suspended"), sub = s.kept_awake
+                and T(_("The processor kept running for %1"), Text.duration(s.kept_awake)) or nil,
+                mark = s.kept_awake and true or nil,
+                value = T(_("%1 of the time"), Text.percent(math.min(100, 100 * s.suspended / s.asleep))) })
+        end
         if procs and not details then
             add(blocks, Block.row{ text = _("Technical details"), tap = function(page)
                 details = true
@@ -699,6 +706,7 @@ function Dashboard:sleepsPage()
                     fill = function(r)
                         r.text = Text.span(s.start_ts, s.end_ts)
                         r.sub = Text.duration(s.secs) .. " · " .. Text.perHour(s.rate)
+                            .. (s.kept_awake and " · " .. T(_("not suspended for %1"), Text.duration(s.kept_awake)) or "")
                     end })
             end
         end
@@ -885,7 +893,8 @@ function Dashboard:newsRow(a, status, known)
     -- until it has been looked at
     if self:unseen(bad) then
         return row(T(_("Lost %1 %2, usually %3"), Text.lost(bad.drop) .. "%", Text.when(bad.start_ts), Text.usual(bad.usual)),
-            a.cause == "wifi" and _("Wi-Fi was busy, the likely cause") or _("Cause unknown"),
+            a.cause == "wifi" and _("Wi-Fi was busy, the likely cause")
+                or a.cause == "awake" and _("It didn't suspend properly, the likely cause") or _("Cause unknown"),
             function() self:sleepPage(bad) end, true)
     end
     if not known then
