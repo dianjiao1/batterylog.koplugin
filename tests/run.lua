@@ -1476,6 +1476,32 @@ test("sleeps: a short wake doesn't make two nights of one", function()
     same(#Analysis.sleeps(store, 0), 1)
 end)
 
+test("sleeps: a glance costs what the gauge says, not a whole percent", function()
+    local store, at = history()
+    at(0, "suspend", { mode = "sleep", batt = 90, charge_now = 900000, charge_full = 1000000 })
+    at(3 * HOUR, "resume", { mode = "awake", charge_now = 896000 })
+    at(60, "suspend", { mode = "sleep", batt = 89, charge_now = 895000 })
+    at(3 * HOUR, "resume", { mode = "awake", charge_now = 891000 })
+    at(60, "suspend", { mode = "sleep", charge_now = 889000 }) -- the level stays, though the gauge moved
+    at(3 * HOUR, "resume", { mode = "awake", charge_now = 885000 })
+    local sleeps = Analysis.sleeps(store, 0)
+    same(#sleeps, 1)
+    near(sleeps[1].drop, 1.5)
+end)
+
+test("sleeps: a glance at a Kobo with a late gauge counts once", function()
+    local store, at = history()
+    store.delayed_gauge = true
+    at(0, "suspend", { mode = "sleep", batt = 90, charge_now = 900000, charge_full = 1000000, suspend_s = 0 })
+    at(3 * HOUR, "resume", { mode = "awake", suspend_s = 3 * HOUR })
+    at(3, "screen", { charge_now = 895000, suspend_s = 0 })
+    at(60, "suspend", { mode = "sleep", charge_now = 894000 })
+    at(3 * HOUR, "resume", { mode = "awake", charge_now = 893000 })
+    local sleeps = Analysis.sleeps(store, 0)
+    same(#sleeps, 1)
+    near(sleeps[1].drop, 0.7)
+end)
+
 local function cycleList(store)
     local lines = {}
     for i, c in ipairs(Analysis.cycles(store)) do

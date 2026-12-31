@@ -368,13 +368,22 @@ local WOKEN_FOR = 180 -- a glance at the clock doesn't make two nights of one
 --  and at least 3% more; it takes 5 long ones to know what is usual.
 function Analysis.sleeps(store, since)
     local list, last = {}, nil
+    -- What a glance cost, by the same reading as the sleeps around it. The end of
+    -- the last one comes from its drop: the view may have moved it (WAKE_JOIN).
+    local function glance(before, r)
+        if before.full and r.used_gauge == 1 and before.full == r.charge_full then
+            return math.max(0, before.charge_end - r.charge) * 100 / r.charge_full
+        end
+        return before.batt_end - r.batt_start
+    end
     for __, r in ipairs(store:query(string.format([[
-            SELECT id, start_ts, end_ts, secs, drop_pct, batt_start, batt_end FROM intervals
+            SELECT id, start_ts, end_ts, secs, drop_pct, batt_start, batt_end, used_gauge, charge_full,
+                   (SELECT charge_now FROM samples WHERE id = intervals.id) AS charge FROM intervals
             WHERE mode = 'sleep' AND charging = 0 AND %s AND %s ORDER BY id]],
             USABLE, between(since)))) do
         local gap = last and r.start_ts - last.end_ts
         if last and (r.id == last.id + 1 or (gap >= 0 and gap <= WOKEN_FOR and r.batt_start <= last.batt_end)) then
-            last.drop = last.drop + r.drop_pct + last.batt_end - r.batt_start
+            last.drop = last.drop + r.drop_pct + glance(last, r)
             last.secs = last.secs + r.secs + math.max(gap, 0)
             last.id, last.end_ts, last.batt_end = r.id, r.end_ts, r.batt_end
         else
@@ -382,6 +391,8 @@ function Analysis.sleeps(store, since)
                      batt_start = r.batt_start, batt_end = r.batt_end, runs = 1 }
             list[#list + 1] = last
         end
+        last.full = r.used_gauge == 1 and r.charge_full or nil
+        last.charge_end = last.full and r.charge - r.drop_pct * r.charge_full / 100
     end
     local sleeps, rates = {}, {}
     for __, s in ipairs(list) do
